@@ -1,0 +1,69 @@
+import io
+import re
+from datetime import timedelta
+from uuid import uuid4
+
+from fastapi.responses import RedirectResponse
+from minio.error import S3Error
+
+from backend.core.security import role
+from backend.core.responses import ok, require
+from backend.infrastructure.database import one
+from backend.infrastructure.storage import bucket, ensure_bucket, storage
+from backend.repositories.listings import landlord
+from backend.repositories.operations import config_int
+
+
+def upload(purpose, file, user, db):
+    uid = role(user, *({"tenant", "landlord"} if purpose == "handover" else {"landlord"}))
+    limit = config_int(db, "upload_limit_mb", 5) * 1024 * 1024
+    data = file.file.read(limit + 1)
+    require(len(data) <= limit, 413, "图片超过上传限制")
+    formats = {
+        "image/jpeg": ("jpg", data.startswith(b"\xff\xd8\xff")),
+        "image/png": ("png", data.startswith(b"\x89PNG\r\n\x1a\n")),
+        "image/webp": ("webp", data.startswith(b"RIFF") and data[8:12] == b"WEBP"),
+    }
+    extension, valid = formats.get(file.content_type, ("", False))
+    require(valid, 422, "仅支持 JPEG、PNG 和 WebP 图片")
+    client = ensure_bucket()
+    key = f"{purpose}/{uid}/{uuid4().hex}.{extension}"
+    client.put_object(bucket, key, io.BytesIO(data), len(data), content_type=file.content_type)
+    return ok({"key": key})
+
+
+def upload_listing_media(file, user, db):
+    landlord(db, user)
+    return upload("listing", file, user, db)
+
+
+def download(key, user, db):
+    match = re.fullmatch(r"(listing|certification|handover)/([0-9]+)/[a-f0-9]{32}\.(jpg|png|webp)", key)
+    require(match, 404, "附件不存在")
+    purpose, owner, _ = match.groups()
+    uid = user["user_id"] if user else 0
+    allowed = uid == int(owner)
+    if purpose == "listing" and not allowed:
+        allowed = one(db, """SELECT 1 FROM listing_media m JOIN house_listing h USING(listing_id)
+           WHERE m.object_url=:key AND h.status='listed'""", key=key)
+        if user and user["role_code"] == "operator":
+            allowed = allowed or one(db, """SELECT 1 FROM house_listing
+                WHERE JSON_CONTAINS(pending_revision,JSON_QUOTE(:key),'$.images')""", key=key)
+    if purpose == "certification" and user and user["role_code"] == "operator":
+        allowed = one(db, """SELECT 1 FROM landlord_profile WHERE JSON_VALID(cert_material_refs)
+                   AND JSON_CONTAINS(cert_material_refs,JSON_QUOTE(:key))""", key=key)
+    if purpose == "handover" and user and not allowed:
+        allowed = one(db, """SELECT 1 FROM move_in_handover m JOIN lease_contract c USING(contract_id)
+          JOIN rental_intent i USING(intent_id) JOIN tenant_profile t USING(tenant_id)
+          JOIN house_listing h USING(listing_id) JOIN landlord_profile l USING(landlord_id)
+          WHERE (t.user_id=:uid OR l.user_id=:uid) AND JSON_VALID(m.photo_refs)
+          AND JSON_CONTAINS(m.photo_refs,JSON_QUOTE(:key))""", key=key, uid=uid)
+    require(allowed, 404, "附件不存在")
+    try:
+        storage().stat_object(bucket, key)
+    except S3Error as exc:
+        if exc.code in {"NoSuchKey", "NoSuchBucket", "NoSuchObject"}:
+            require(False, 404, "附件不存在")
+        raise
+    url = storage().presigned_get_object(bucket, key, expires=timedelta(seconds=60))
+    return RedirectResponse(url, status_code=307)

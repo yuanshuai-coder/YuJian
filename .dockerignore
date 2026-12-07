@@ -1,0 +1,5 @@
+**
+!docker/
+!docker/mysql.Dockerfile
+!database/
+!database/house_rental_system.sql

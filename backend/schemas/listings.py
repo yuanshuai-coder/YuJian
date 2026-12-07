@@ -1,0 +1,46 @@
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import Field
+
+from backend.schemas.common import Decision, Input, Money
+
+
+class Certification(Input):
+    real_name: str = Field(min_length=1, max_length=32)
+    id_no_mask: str = Field(pattern=r"^[A-Za-z0-9]{1,6}\*{3,16}[A-Za-z0-9]{1,4}$", max_length=32)
+    materials: list[str] = Field(min_length=1, max_length=5)
+
+
+class Listing(Input):
+    district: str = Field(min_length=1, max_length=64)
+    address_detail: str = Field(min_length=1, max_length=255)
+    layout: str = Field(min_length=1, max_length=32)
+    area_sqm: Decimal = Field(gt=0, max_digits=8, decimal_places=2)
+    orientation: str | None = Field(default=None, max_length=16)
+    floor_info: str | None = Field(default=None, max_length=32)
+    rent_monthly: Money
+    deposit_months: int = Field(ge=0, le=3)
+    service_fee: Money
+    other_fee: Money
+    min_lease_months: int = Field(ge=1, le=120)
+    allow_pet: bool = False
+    available_time_note: str = Field(min_length=1, max_length=255)
+    description: str = Field(default="", max_length=5000)
+    images: list[str] = Field(min_length=3, max_length=20)
+
+
+class ListingDecision(Decision):
+    revision_no: int = Field(ge=1)
+
+
+class Visibility(Input):
+    status: Literal["listed", "offline"]
+
+
+class SearchContext(Input):
+    district: str | None = Field(default=None, max_length=64)
+    layout: str | None = Field(default=None, max_length=32)
+    budget: Money | None = None
+    lease_months: int | None = Field(default=None, ge=1, le=120)
+    allow_pet: bool | None = None

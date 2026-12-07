@@ -1,0 +1,77 @@
+name: house-rental
+
+services:
+  mysql:
+    image: ${HOUSE_MYSQL_IMAGE:-house-rental-mysql:schema-baseline-v1}
+    build:
+      context: .
+      dockerfile: docker/mysql.Dockerfile
+      args:
+        MYSQL_BASE_IMAGE: ${MYSQL_BASE_IMAGE:-mysql:8.0}
+    environment:
+      MYSQL_DATABASE: house_rental_system
+      MYSQL_USER: house_app
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Run docker/init-env.ps1 first}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run docker/init-env.ps1 first}
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-13306}:3306"
+    volumes:
+      - mysql-data-v1:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u \"$$MYSQL_USER\" \"$$MYSQL_DATABASE\" -Nse 'SELECT 1 FROM operation_log LIMIT 1'"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 35s
+    restart: unless-stopped
+
+  redis:
+    image: ${HOUSE_REDIS_IMAGE:-redis:7.2.17-alpine}
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Run docker/init-env.ps1 first}
+    command: ["sh", "-ec", "exec docker-entrypoint.sh redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  minio:
+    image: ${HOUSE_MINIO_IMAGE:-minio/minio:RELEASE.2025-09-07T16-13-09Z}
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Run docker/init-env.ps1 first}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Run docker/init-env.ps1 first}
+    ports:
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  registry:
+    image: ${HOUSE_REGISTRY_IMAGE:-registry:3.0.0}
+    profiles: ["registry"]
+    environment:
+      OTEL_TRACES_EXPORTER: none
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - registry-data:/var/lib/registry
+    restart: unless-stopped
+
+volumes:
+  mysql-data-v1:
+  redis-data:
+  minio-data:
+  registry-data:

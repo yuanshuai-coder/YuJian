@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+.venv/
+.python/
+.uv-cache/
+.registry-cache/
+backups/
+docs/design/
+*.dump
+__pycache__/
+.pytest_cache/
