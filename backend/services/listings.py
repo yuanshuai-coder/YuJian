@@ -4,20 +4,11 @@ import re
 from backend.core.security import role
 from backend.core.responses import ok, require
 from backend.infrastructure.database import all_rows, one, page, run
-from backend.infrastructure.cache import redis_client
 from backend.infrastructure.storage import asset_refs
 from backend.repositories.audit import audit
-from backend.repositories.listings import landlord, listing_columns, listing_row
+from backend.repositories.listings import landlord, listing_columns, listing_conditions, listing_row, public_listing
 from backend.repositories.messages import notice
 from backend.schemas.listings import Listing
-
-
-def public_listing(row):
-    item = {key: row[key] for key in (*listing_columns, "listing_id", "status") if key != "address_detail"}
-    item["deposit_amount"] = row["rent_monthly"] * row["deposit_months"]
-    for key in ("rent_monthly", "deposit_amount", "service_fee", "other_fee"):
-        item[key] = f"{item[key]:.2f}"
-    return item
 
 
 def submit_revision(db, listing_id, uid, revision, payload):
@@ -33,26 +24,10 @@ def submit_revision(db, listing_id, uid, revision, payload):
     return ok({"listing_id": listing_id, "revision_no": revision, "review_status": "pending"})
 
 
-def get_search_context(user):
-    uid = role(user, "tenant")
-    saved = redis_client().get(f"house:search-context:{uid}")
-    return ok(json.loads(saved) if saved else None)
-
-
-def save_search_context(body, user):
-    uid = role(user, "tenant")
-    redis_client().set(f"house:search-context:{uid}", body.model_dump_json(), ex=86400)
-    return ok(body.model_dump(mode="json"))
-
-
 def browse(db, district, layout, budget, lease_months, allow_pet, page_no, page_size):
-    result = page(db, """SELECT * FROM house_listing WHERE status='listed'
-        AND (:district IS NULL OR district=:district) AND (:layout IS NULL OR layout=:layout)
-        AND (:budget IS NULL OR rent_monthly<=:budget)
-        AND (:months IS NULL OR min_lease_months<=:months)
-        AND (:pet IS NULL OR allow_pet=:pet) ORDER BY listing_id DESC""",
+    result = page(db, f"SELECT * FROM house_listing WHERE {listing_conditions} ORDER BY listing_id DESC",
         page=page_no, page_size=page_size, district=district, layout=layout, budget=budget,
-        months=lease_months, pet=allow_pet)
+        lease_months=lease_months, allow_pet=allow_pet)
     result["items"] = [public_listing(row) for row in result["items"]]
     return ok(result)
 

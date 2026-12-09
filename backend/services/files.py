@@ -3,10 +3,11 @@ import re
 from datetime import timedelta
 from uuid import uuid4
 
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from minio.error import S3Error
 
 from backend.core.security import role
+from backend.core.config import getenv
 from backend.core.responses import ok, require
 from backend.infrastructure.database import one
 from backend.infrastructure.storage import bucket, ensure_bucket, storage
@@ -37,15 +38,17 @@ def upload_listing_media(file, user, db):
     return upload("listing", file, user, db)
 
 
-def download(key, user, db):
+def download(key, user, db, if_none_match=""):
     match = re.fullmatch(r"(listing|certification|handover)/([0-9]+)/[a-f0-9]{32}\.(jpg|png|webp)", key)
     require(match, 404, "附件不存在")
     purpose, owner, _ = match.groups()
     uid = user["user_id"] if user else 0
     allowed = uid == int(owner)
-    if purpose == "listing" and not allowed:
-        allowed = one(db, """SELECT 1 FROM listing_media m JOIN house_listing h USING(listing_id)
-           WHERE m.object_url=:key AND h.status='listed'""", key=key)
+    public_listing = False
+    if purpose == "listing":
+        public_listing = bool(one(db, """SELECT 1 FROM listing_media m JOIN house_listing h USING(listing_id)
+           WHERE m.object_url=:key AND h.status='listed'""", key=key))
+        allowed = allowed or public_listing
         if user and user["role_code"] == "operator":
             allowed = allowed or one(db, """SELECT 1 FROM house_listing
                 WHERE JSON_CONTAINS(pending_revision,JSON_QUOTE(:key),'$.images')""", key=key)
@@ -59,11 +62,33 @@ def download(key, user, db):
           WHERE (t.user_id=:uid OR l.user_id=:uid) AND JSON_VALID(m.photo_refs)
           AND JSON_CONTAINS(m.photo_refs,JSON_QUOTE(:key))""", key=key, uid=uid)
     require(allowed, 404, "附件不存在")
+    proxy = getenv("HOUSE_PROXY_FILES") == "1"
+    headers = {}
+    if public_listing and proxy:
+        # Uploads have unique object keys. Revalidate visibility on every conditional request.
+        etag = f'"{key.rsplit("/", 1)[1]}"'
+        headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+        if any(tag.strip().removeprefix("W/") in {etag, "*"} for tag in if_none_match.split(",")):
+            return Response(status_code=304, headers=headers)
     try:
-        storage().stat_object(bucket, key)
+        if proxy:
+            response = storage().get_object(bucket, key)
+        else:
+            storage().stat_object(bucket, key)
     except S3Error as exc:
         if exc.code in {"NoSuchKey", "NoSuchBucket", "NoSuchObject"}:
             require(False, 404, "附件不存在")
         raise
+    if proxy:
+        media_type = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}[match.group(3)]
+
+        def content():
+            try:
+                yield from response.stream(64 * 1024)
+            finally:
+                response.close()
+                response.release_conn()
+
+        return StreamingResponse(content(), media_type=media_type, headers=headers)
     url = storage().presigned_get_object(bucket, key, expires=timedelta(seconds=60))
     return RedirectResponse(url, status_code=307)

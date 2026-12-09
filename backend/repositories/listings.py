@@ -21,3 +21,17 @@ def listing_row(db, listing_id, *, lock=False):
 listing_columns = ("district", "address_detail", "layout", "area_sqm", "orientation", "floor_info",
                    "rent_monthly", "deposit_months", "service_fee", "other_fee", "min_lease_months",
                    "allow_pet", "available_time_note", "description")
+
+listing_conditions = """status='listed'
+        AND (:district IS NULL OR district=:district) AND (:layout IS NULL OR layout=:layout)
+        AND (:budget IS NULL OR rent_monthly<=:budget)
+        AND (:lease_months IS NULL OR min_lease_months<=:lease_months)
+        AND (:allow_pet IS NULL OR allow_pet=:allow_pet)"""
+
+
+def public_listing(row):
+    item = {key: row[key] for key in (*listing_columns, "listing_id", "status") if key != "address_detail"}
+    item["deposit_amount"] = row["rent_monthly"] * row["deposit_months"]
+    for key in ("rent_monthly", "deposit_amount", "service_fee", "other_fee"):
+        item[key] = f"{item[key]:.2f}"
+    return item

@@ -4,9 +4,15 @@ from typing import Literal
 from backend.api.dependencies import DB, User, Page, Size
 from backend.schemas.community import AccountStatus, ConfigChange
 from backend.services import operations as service
+from backend.services import review_history
 
 
 router = APIRouter(tags=["互动与运营"])
+
+
+@router.get("/ops/review-history")
+def list_review_history(user: User, db: DB, page_no: Page = 1, page_size: Size = 20):
+    return review_history.history(user, db, page_no, page_size)
 
 
 @router.get("/admin/system-config")

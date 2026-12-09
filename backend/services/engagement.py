@@ -5,7 +5,7 @@ from backend.repositories.audit import audit
 from backend.repositories.listings import listing_row
 from backend.repositories.messages import notice
 from backend.services.contracts import contract
-from backend.services.listings import public_listing
+from backend.repositories.listings import public_listing
 
 
 def favorites(user, db, page_no, page_size):

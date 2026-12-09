@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import Depends, Query
+from fastapi import Depends, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.engine import Connection
 
@@ -20,21 +20,40 @@ Size = Annotated[int, Query(ge=1, le=100)]
 bearer = HTTPBearer(auto_error=False)
 
 Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+SESSION_COOKIE = "yujian_session"
 
-def optional_user(credentials: Credentials):
-    if not credentials:
+
+def request_token(request: Request, credentials: Credentials):
+    if credentials:
+        return credentials.credentials
+    token = request.cookies.get(SESSION_COOKIE)
+    if token and request.method not in {"GET", "HEAD", "OPTIONS"}:
+        require(request.headers.get("sec-fetch-site") not in {"cross-site", "same-site"},
+                403, "请从寓见页面执行此操作")
+    return token
+
+
+SessionToken = Annotated[str | None, Depends(request_token)]
+
+
+def optional_user(token: SessionToken, credentials: Credentials):
+    if not token:
         return None
-    token = credentials.credentials
-    require(32 <= len(token) <= 128 and token.isascii(), 401, "登录已失效")
+    if not 32 <= len(token) <= 128 or not token.isascii():
+        require(not credentials, 401, "登录已失效")
+        return None
     cache = redis_client()
     session = cache.getex(session_key(token), ex=session_seconds)
-    require(session and ":" in session, 401, "登录已失效")
+    if not session or ":" not in session:
+        require(not credentials, 401, "登录已失效")
+        return None
     user_id, epoch = session.split(":", 1)
     with engine().connect() as db:
         user = one(db, "SELECT user_id,role_code,status,session_epoch FROM sys_user WHERE user_id=:uid", uid=user_id)
     if not user or user["status"] != 1 or str(user["session_epoch"]) != epoch:
         cache.delete(session_key(token))
-        require(False, 401, "登录已失效")
+        require(not credentials, 401, "登录已失效")
+        return None
     return user
 
 

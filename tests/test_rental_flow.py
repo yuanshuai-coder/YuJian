@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.agents import model
 from backend.core.clock import today
 from backend.core.security import hasher
 from backend.infrastructure.database import engine, one, run
@@ -16,6 +17,7 @@ from backend.main import app
 @pytest.mark.skipif(os.getenv("HOUSE_INTEGRATION") != "1", reason="需要隔离的 MySQL、Redis、MinIO")
 def test_rental_lifecycle(monkeypatch):
     monkeypatch.setenv("HOUSE_DEMO_VERIFICATION", "1")
+    monkeypatch.setenv("HOUSE_PROXY_FILES", "1")
     assert os.getenv("MYSQL_DATABASE", "").startswith("house_rental_test")
     client = TestClient(app)
     password = secrets.token_urlsafe(20)
@@ -44,6 +46,7 @@ def test_rental_lifecycle(monkeypatch):
     assert call("PUT", "/me/search-context", {"district": "演示区"}, renter)["district"] == "演示区"
     assert call("GET", "/me/search-context", auth=other) is None
     call("GET", "/ops/landlord-certifications", auth=admin, code=403)
+    call("GET", "/ops/review-history", auth=admin, code=403)
     sequence = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aU8AAAAASUVORK5CYII="
 
     def image(purpose):
@@ -54,20 +57,66 @@ def test_rental_lifecycle(monkeypatch):
         "real_name": "演示房东", "id_no_mask": "99******11", "materials": [image("certification")],
     }, owner)
     call("POST", f"/ops/landlord-certifications/{certification['landlord_id']}/decision", {"decision": "approve"}, ops)
-    listing_body = dict(district="演示区", address_detail="虚构 123 号", layout="两室", area_sqm="80.00",
+    district = "联调区" + secrets.token_hex(4)
+    listing_body = dict(district=district, address_detail="虚构 123 号", layout="两室", area_sqm="80.00",
                         rent_monthly="1000.00", service_fee="10.00", deposit_months=1, other_fee="5.00",
-                        min_lease_months=2, available_time_note="全天", images=[image("listing") for _ in range(3)])
+                        min_lease_months=2, available_time_note="全天", allow_pet=True,
+                        images=[image("listing") for _ in range(3)])
     listing = call("POST", "/me/listings", listing_body, owner)
     lid = listing["listing_id"]
     call("GET", f"/listings/{lid}", code=404)
     call("POST", f"/ops/listings/{lid}/decision", {"decision": "approve", "revision_no": 1}, ops)
     assert "address_detail" not in call("GET", f"/listings/{lid}")
+    public_image = "/api/files/" + listing_body["images"][0]
+    first_image = client.get(public_image)
+    assert first_image.status_code == 200
+    assert first_image.headers["cache-control"] == "private, no-cache"
+    revalidate = {"If-None-Match": first_image.headers["etag"]}
+    assert client.get(public_image, headers=revalidate).status_code == 304
+    call("POST", f"/me/listings/{lid}/visibility", {"status": "offline"}, owner)
+    assert client.get(public_image, headers=revalidate).status_code == 404
+    call("POST", f"/me/listings/{lid}/visibility", {"status": "listed"}, owner)
     listing_body["rent_monthly"] = "1200.00"
     call("PUT", f"/me/listings/{lid}", listing_body, owner)
     assert call("GET", f"/listings/{lid}")["rent_monthly"] == "1000.00"
+
+    def complete(prompt, data, **kwargs):
+        if data["pending_field"] == "budget":
+            return {"filters": {"budget": "1100.00"}}
+        return {"filters": {"allow_pet": True}}
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-only")
+    monkeypatch.setattr(model, "complete_json", complete)
+    question = call("POST", "/agent/search", {"message": "要能养猫", "filters": {"district": district}}, renter)
+    assert question["status"] == "needs_clarification"
+    assert call("GET", "/me/search-context", auth=renter)["question"]["field"] == "budget"
+    body = {"message": "1100", "session_id": question["session_id"]}
+    call("POST", "/agent/search", body, other, 404)
+    call("POST", "/agent/search", body, owner, 403)
+    recommendation = call("POST", "/agent/search", body, renter)
+    assert recommendation["candidates"]["total"] == 1
+    assert recommendation["recommendations"][0]["listing"]["listing_id"] == lid
+    assert recommendation["recommendations"][0]["evidence"]["rent_monthly"] == "1000.00"
     call("POST", f"/ops/listings/{lid}/decision", {"decision": "approve", "revision_no": 1}, ops, 409)
     call("POST", f"/ops/listings/{lid}/decision", {"decision": "approve", "revision_no": 2}, ops)
     assert call("GET", f"/listings/{lid}")["rent_monthly"] == "1200.00"
+    call("PUT", f"/me/listings/{lid}", listing_body, owner)
+    call("POST", f"/ops/listings/{lid}/decision", {"decision": "reject", "revision_no": 3, "reason": "演示驳回"}, ops)
+    reviewed = call("GET", "/ops/review-history", auth=ops)["items"]
+    assert any(row["kind"] == "certification" and row["object_id"] == certification["landlord_id"]
+               and row["decision"] == "approve" for row in reviewed)
+    assert any(row["kind"] == "listing" and row["object_id"] == lid and row["decision"] == "approve"
+               and row["district"] == district for row in reviewed)
+    assert any(row["kind"] == "listing" and row["object_id"] == lid and row["decision"] == "reject"
+               and row["reason"] == "演示驳回" for row in reviewed)
+    assert call("GET", "/me/search-context", auth=renter)["status"] == "no_match"
+    price_range = call("POST", "/agent/search", {"message": "1100到1300元", "filters": {"district": district}}, renter)
+    assert price_range["filters"]["budget_min"] == "1100"
+    assert price_range["recommendations"][0]["listing"]["rent_monthly"] == "1200.00"
+    too_cheap = call("POST", "/agent/search", {"message": "1300到1500元", "filters": {"district": district}}, renter)
+    assert too_cheap["status"] == "no_match"
+    call("DELETE", "/me/search-context", auth=renter)
+    assert call("GET", "/me/search-context", auth=renter) is None
 
     start = datetime.now(UTC) + timedelta(days=1)
     request_body = {"start_time": start.isoformat(), "end_time": (start + timedelta(hours=1)).isoformat()}

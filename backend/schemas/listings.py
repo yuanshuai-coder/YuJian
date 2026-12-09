@@ -1,7 +1,7 @@
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from backend.schemas.common import Decision, Input, Money
 
@@ -42,5 +42,13 @@ class SearchContext(Input):
     district: str | None = Field(default=None, max_length=64)
     layout: str | None = Field(default=None, max_length=32)
     budget: Money | None = None
+    budget_min: Money | None = None
+    budget_target: Money | None = None
     lease_months: int | None = Field(default=None, ge=1, le=120)
     allow_pet: bool | None = None
+
+    @model_validator(mode="after")
+    def ordered_budget(self):
+        if self.budget_min is not None and self.budget is not None and self.budget_min > self.budget:
+            raise ValueError("月租下限不能高于上限")
+        return self

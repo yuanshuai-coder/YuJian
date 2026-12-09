@@ -4,6 +4,7 @@ from backend.api.dependencies import DB, User, Visitor, Page, Size
 from backend.schemas.common import Money
 from backend.schemas.listings import Listing, ListingDecision, SearchContext, Visibility
 from backend.services import listings as service
+from backend.services import search as search_service
 
 
 router = APIRouter(tags=["房源"])
@@ -11,12 +12,17 @@ router = APIRouter(tags=["房源"])
 
 @router.get("/me/search-context")
 def get_search_context(user: User):
-    return service.get_search_context(user)
+    return search_service.search_context(user)
 
 
 @router.put("/me/search-context")
 def save_search_context(body: SearchContext, user: User):
-    return service.save_search_context(body, user)
+    return search_service.save_filters(body, user)
+
+
+@router.delete("/me/search-context")
+def clear_search_context(user: User):
+    return search_service.clear_context(user)
 
 
 @router.get("/listings")

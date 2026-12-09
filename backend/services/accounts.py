@@ -74,8 +74,8 @@ def login(body, client_host):
     return ok({"access_token": token, "token_type": "bearer", "role": user["role_code"]})
 
 
-def logout(user, credentials):
-    redis_client().delete(session_key(credentials.credentials))
+def logout(user, token):
+    redis_client().delete(session_key(token))
     return ok()
 
 
