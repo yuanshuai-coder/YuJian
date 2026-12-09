@@ -1,131 +1,144 @@
-# 寓见房屋租赁系统
+# 寓见 · 房屋租赁
 
-后端使用 Python 3.11、FastAPI、MySQL 8.0、Redis 和 MinIO。普通业务接口统一使用 `/api` 前缀。Swagger 的 OpenAPI 契约随代码生成。
+寓见把找房、看房、签约和退租放在同一套系统里。租客可以浏览房源，也可以把预算和生活需求告诉找房助手，查看每套推荐的理由。房东、平台运营和系统管理员各有业务入口。
 
-## 工程目录
+[在线预览](https://39.105.96.138/) · [本地启动](#本地启动) · [智能找房](#智能找房) · [测试](#测试) · [部署](#部署)
 
-```text
-backend/
-  main.py          FastAPI 应用入口、异常响应和中间件
-  api/             路由注册与鉴权、事务等 HTTP 依赖
-  api/routers/     按账号、房源、预约、合同、账单、交割和运营拆分的路由
-  schemas/         Pydantic 请求模型与字段约束
-  services/        业务流程、权限校验和状态转换编排
-  agents/          LangGraph 找房流程、价格意图和 DeepSeek 接入
-  repositories/    跨流程复用的数据查询、操作留痕和消息写入
-  infrastructure/  MySQL 连接池与事务、Redis、MinIO
-  core/            环境配置、会话规则、时间和响应约定
-  jobs/            预约提醒后台任务
-  cli.py           员工账号、演示数据与后台任务入口
-database/          Docker 首次初始化使用的 MySQL 基线
-migrations/        Alembic 增量迁移
-docker/            本地开发容器、镜像构建和运维说明
-docs/design/       智能找房详细设计，原始 Word 和 Excel 仅保留在本地
-tests/             API 基础测试和租赁流程集成测试
-frontend/          基于 V7 原型的 Vite 工程和 Playwright 联调测试
-deploy/            服务器联调环境的 Docker 和 Nginx 配置
-scripts/           本地环境检查和启动实现
-start-local.bat    Windows 一键联调入口
-```
+![寓见首页的标语轮播与找房筛选](docs/images/home.jpg)
 
-新增接口时，先选定所属业务路由和请求模型。多步事务由服务层编排，复用的数据访问放在仓储层，事务提交由 API 的数据库依赖统一处理。数据库结构变更通过 Alembic 版本交付。
+## 四种身份
 
-服务器业务入口为 [公网 HTTPS](https://39.105.96.138/)。HTTP 首页跳转到 HTTPS。持有授权 SSH 账号的组员也可将服务器的 `127.0.0.1:18081` 转发至本机其他端口访问私有预览。服务器后端容器使用 `/opt/venv`、服务器 MySQL、Redis 和 MinIO。本地启动脚本只操作本机环境。
+| 身份 | 可操作的业务 |
+| --- | --- |
+| 租客 | 浏览、筛选和收藏房源，与找房助手对话，发起预约和租赁意向，确认合同，办理退租并评价 |
+| 房东 | 提交身份认证和房源，处理看房请求和租赁意向，确认合同，办理入住交割与退租验收 |
+| 平台运营 | 审核认证和房源，查看审核历史，处理举报及客服工单，发布公告，查看业务汇总和资金流水 |
+| 系统管理员 | 查看业务指标、数据库和缓存服务状态 |
 
-### 分享与归档
+访客可直接浏览在架房源。浏览器通过同源 HttpOnly Cookie 恢复登录状态，API 客户端也可使用 Bearer Token。
 
-提交前后端源码、依赖锁文件、数据库基线、迁移、部署配置、自动化测试和技术设计。原型 V7、原始需求 Word 和数据字典 Excel 是参考资料，可通过组内文档渠道单独分享。`.env`、本地虚拟环境、数据库备份、构建产物 `frontend/dist`、缓存和测试输出保留在本机。前端素材 `frontend/public` 是构建输入，需要提交。
+## 本地启动
 
-### 前端开发与浏览器联调
+### Windows 一键启动
 
-在 `frontend/` 运行 `npm ci`、`npm run dev`。开发代理默认指向 `http://127.0.0.1:8000`，可用 `HOUSE_API_ORIGIN` 覆盖。发布时先运行 `npm run build`，服务器只提供 `frontend/dist/` 中的构建产物。
-
-### 智能找房
-
-租客登录后打开「智能找房」。页面支持自然语言和表单条件一起提交，最多推荐三套在架房源。每条理由从房源的公开字段生成。通过 Redis 可恢复本人的找房条件和待回答问题，有效期为 24 小时。
-
-启用模型只需在后端环境设置 `DEEPSEEK_API_KEY`。本地填入项目的 `.env` 后重启 FastAPI。联调服务器使用 `/root/rent-system/yujian-staging.env`，更新后用当前发布版本的 Compose 配置重新创建 `api` 容器。默认使用 DeepSeek Flash，兼容模型可通过 `DEEPSEEK_MODEL` 覆盖。API Key 从后端环境读取，前端只访问同源 `/api/agent/search`。
-
-未配置 Key 时，表单筛选和基于房源数据的推荐理由仍可使用，文字框会提示当前文字无法解析。自动化测试使用模拟模型响应，真实模型在注入 Key 后可从「智能找房」页面验证。
-
-端到端测试使用独立的 `house_rental_test*` MySQL 库、Redis 逻辑库和 MinIO 测试桶。用下面的命令（在项目根目录）启动专用测试 API，再在另一个终端继承相同的数据库环境并运行 Playwright。
+安装并启动 Docker Desktop，准备 uv 和 Node.js 22.12+。[uv 安装说明](https://docs.astral.sh/uv/)
 
 ```powershell
-$env:MYSQL_DATABASE='house_rental_test'
-$env:REDIS_DB='9'
-$env:MINIO_BUCKET='house-rental-test-files'
-$env:HOUSE_DEMO_VERIFICATION='1'
-$env:HOUSE_PROXY_FILES='1'
+git clone https://github.com/yuanshuai-coder/YuJian.git
+cd YuJian
+.\start-local.bat
+```
+
+也可直接双击 [start-local.bat](start-local.bat)。脚本检查环境和端口，准备 Python 3.11 虚拟环境，启动本机 MySQL、Redis、MinIO，应用数据库迁移并启动前后端。
+
+| 入口 | 默认地址 |
+| --- | --- |
+| Web 页面 | [127.0.0.1:18081](http://127.0.0.1:18081/) |
+| OpenAPI 文档 | [127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) |
+| 健康检查 | [127.0.0.1:8000/api/health](http://127.0.0.1:8000/api/health) |
+
+运行日志在 `.local-run/`。用 `start-local.bat -CheckOnly` 单独检查环境和端口，或用 `start-local.bat -ApiPort 18090 -WebPort 18181` 指定端口。容器端口、镜像和备份见 [Docker 开发指南](docker/README.md)。
+
+### 开发页面与准备账号
+
+API 启动后，可以在另一个终端运行 Vite，修改页面时即时预览。
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+Vite 将 `/api` 转发到 `http://127.0.0.1:8000`。改用其他 API 端口时，在启动 Vite 前设置 `HOUSE_API_ORIGIN`。生产构建使用 `npm run build`，产物位于 `frontend/dist/`。
+
+本地一键启动会启用开发验证码，注册时验证码自动填入。租客和房东在 Web 页面注册。运营和管理员账号由部署人员创建，CLI 会交互读取并确认至少 12 位的密码。以下手机号仅作本地示例。
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.cli create-staff --role operator --phone 19000000001
+.\.venv\Scripts\python.exe -m backend.cli create-staff --role admin --phone 19000000002
+```
+
+如需预填数据，在本地设置 `HOUSE_DEMO_VERIFICATION=1` 后运行 `python -m backend.cli seed-demo`。该命令会写入虚构账号、在架房源和待确认合同，请在开发数据库使用。
+
+## 智能找房
+
+租客可以同时提交文字和筛选条件，例如「月租 1400 左右的一室一厅」。LangGraph 工作流解析本轮需求，必要时询问缺少的条件，再查询在架房源并推荐最多三套。推荐理由取自公开房源字段，当前找房条件和待回答问题可在 Redis 中恢复，有效期 24 小时。
+
+在后端环境中配置 `DEEPSEEK_API_KEY`，重启 API 后即可启用自然语言解析。使用其他兼容模型时，可设置 `DEEPSEEK_MODEL`。未配置 Key 时仍可按表单条件筛选并查看推荐理由。密钥仅由后端读取。
+
+[智能找房详细设计](docs/design/智能找房Agent详细设计.md)
+
+## 工程结构
+
+请求从浏览器进入 Vite 开发代理或 Nginx，再通过同源 `/api` 到达 FastAPI。MySQL 保存业务状态，Redis 保存会话和找房上下文，MinIO 保存房源照片及认证附件。
+
+| 路径 | 职责 |
+| --- | --- |
+| [frontend/](frontend/) | 原生 JavaScript、CSS 与 Vite，按业务组织页面和交互 |
+| [backend/](backend/) | Python 3.11、FastAPI 和 Pydantic，路由处理 HTTP，服务编排事务和状态，仓储封装查询 |
+| [backend/agents/](backend/agents/) | LangGraph 找房流程、条件解析和 DeepSeek 接入 |
+| [database/](database/) · [migrations/](migrations/) | MySQL 初始化结构和 Alembic 增量迁移 |
+| [docker/](docker/) · [deploy/](deploy/) | 本地依赖容器、服务器 Compose 与 Nginx 配置 |
+| [tests/](tests/) · [frontend/tests/](frontend/tests/) | Python API、推荐流程及 Playwright 浏览器测试 |
+
+**业务约定**
+
+- 涉及公开价格或费用的修改需重新审核。审核期间继续展示上一版，审核通过后在同一事务内切换公开版本。
+- 房东确认后生成正式预约。双方确认合同后生成一张覆盖整个租期的账单；当前支付、退款只登记状态，无实际资金划转。
+- 拒绝意向或合同草案保留房源状态。合同结束后，实际租客可评价一次。
+- 接口以 `/api` 为前缀，JSON 响应包含 `code`、`message`、`data`。列表以 `page`、`page_size` 分页，核心金额以两位小数的字符串返回。
+
+## 测试
+
+### 快速检查
+
+在项目根目录使用已安装依赖的虚拟环境运行后端测试。首页 Playwright 用例可独立验证轮播、分页和响应式布局。
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests -q
+cd frontend
+npm ci
+npx playwright install chromium
+npm run build
+npm test -- home.spec.js
+```
+
+### 四身份端到端测试
+
+为测试准备一个名称以 `house_rental_test` 开头的空 MySQL 数据库，导入 MySQL 镜像内的 `/docker-entrypoint-initdb.d/10-house-rental-schema.sql`，并为测试连接使用的账号授权。另选 Redis 逻辑库和 MinIO 测试桶。测试会写入虚构账号、房源、媒体和租赁记录。
+
+在项目根目录启动测试专用 API。
+
+```powershell
+$env:MYSQL_DATABASE = 'house_rental_test'
+$env:REDIS_DB = '9'
+$env:MINIO_BUCKET = 'house-rental-test-files'
+$env:HOUSE_DEMO_VERIFICATION = '1'
+$env:HOUSE_PROXY_FILES = '1'
+.\.venv\Scripts\python.exe -m alembic upgrade head
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 18083
 ```
 
+保持 API 运行，在另一个终端执行浏览器测试。
+
 ```powershell
-$env:MYSQL_DATABASE='house_rental_test'
-$env:HOUSE_API_ORIGIN='http://127.0.0.1:18083'
-# 有本机 Chrome 时，可设置 CHROME_PATH 为可执行文件路径。
+$env:MYSQL_DATABASE = 'house_rental_test'
+$env:HOUSE_API_ORIGIN = 'http://127.0.0.1:18083'
 cd frontend
 npm run build
 npm test
 ```
 
-未设置 `CHROME_PATH` 时先运行 `npx playwright install chromium`。测试会创建虚构账号和业务单据。
+已有本机 Chrome 时，可用 `CHROME_PATH` 指定可执行文件。若只运行 Python 租赁流程集成测试，在项目根目录沿用隔离环境，设置 `HOUSE_INTEGRATION=1` 后运行 `python -m pytest tests/test_rental_flow.py -q`。
 
-## 本地启动
+## 部署
 
-在 Windows 安装 Docker Desktop、uv 和 Node.js 后，双击根目录的 `start-local.bat`。脚本先检查工具和端口，然后启动本机 MySQL、Redis、MinIO，安装或更新依赖，应用数据库迁移并启动前后端。已占用的非项目端口会报错，不会停止其他进程。
+先构建前端，再将 `frontend/dist/` 发布到 Nginx。先上传带内容哈希的静态资源，再切换 `index.html`，保留上一版入口及其资源以便回滚。Nginx 负责 HTTPS、静态内容和同源 API 代理，FastAPI 在 Docker 中运行。可参考 [HTTPS 配置](deploy/public-https.conf) 和 [服务器 Compose](deploy/compose.staging.yaml)。
 
-- 前端默认地址 [http://127.0.0.1:18081/](http://127.0.0.1:18081/)。
-- API 文档默认地址 [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)。
-- 日志位于 `.local-run/`。使用 `start-local.bat -CheckOnly` 仅检查，或使用 `start-local.bat -ApiPort 18090 -WebPort 18181` 更换端口。
+通过部署环境注入数据库、Redis、MinIO 及模型凭据。本地配置项见 [.env.example](.env.example)。正式环境启用安全 Cookie，并为短信验证和资金划转接入实际服务后再对外提供相应能力。调整数据库前，先备份 MySQL 和 MinIO，再在隔离环境演练恢复。
 
-需要逐步启动时，可在项目根目录使用 PowerShell。
+## 贡献
 
-```powershell
-uv venv --python 3.11 .venv
-uv pip sync --python .\.venv\Scripts\python.exe requirements.txt
-.\docker\init-env.ps1
-docker compose up -d --build --wait mysql redis minio
-.\.venv\Scripts\python.exe -m alembic upgrade head
-$env:HOUSE_DEMO_VERIFICATION='1'
-.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
-```
+欢迎提交可复现的问题和小范围改动。修复缺陷时，请附复现步骤、预期和实际结果；涉及界面时可附截图。变更数据结构时，请同时提交迁移。环境文件、数据库快照、测试数据和本地构建产物应保留在开发环境。
 
-接口文档在 [Swagger UI](http://127.0.0.1:8000/docs)，健康检查在 [应用健康接口](http://127.0.0.1:8000/api/health)。模拟验证码开关适用于教学演示，接口会直接返回验证码。后端使用 `.env` 中的数据库、Redis 和 MinIO 凭据。容器端口、镜像及备份见 [Docker 开发环境](docker/README.md)。
-
-运营和管理员账号由部署人员创建，命令会交互读取密码。以下手机号为示例。
-
-```powershell
-.\.venv\Scripts\python.exe -m backend.cli create-staff --role operator --phone 19000000001
-.\.venv\Scripts\python.exe -m backend.cli create-staff --role admin --phone 19000000002
-.\.venv\Scripts\python.exe -m backend.cli seed-demo
-.\.venv\Scripts\python.exe -m backend.cli send-reminders --watch
-```
-
-最后一条命令在独立终端运行，按分钟扫描到期提醒。省略 `--watch` 可执行一次。需要常驻时，由部署服务管理进程。后台停机期间已经错过的提醒不会补发到已经开始的预约。
-
-`seed-demo` 是可选命令，需启用模拟验证码开关，会交互读取两个虚构账号的共同演示密码，并写入一套在架房源和一份待确认合同。
-
-## 联调约定
-
-- 注册、登录、求租档案、房东认证与人工审批独立授权。浏览器通过同源 HttpOnly Cookie 恢复登录，独立 API 客户端可继续使用 `Authorization: Bearer <token>`。Redis 会话空闲 30 分钟过期。使用 HTTPS 部署时设置 `HOUSE_SESSION_COOKIE_SECURE=1`。
-- 房源编辑用 `PUT /api/me/listings/{listing_id}` 提交完整待审版本。审核人员用 `revision_no` 确认具体版本。公开版价格、费用及图片在同一个数据库事务内切换。附件上传返回对象键，获取走 `/api/files/{key}` 鉴权后跳转短期链接。
-- 筛选和收藏用例独立于 Agent。预约起止时间须带时区偏移，后端保存 UTC。正式预约在房东同意后落库。同一房源的确认、改期和取消通过房源行锁串行处理。
-- 接受意向时保存费用快照。草案修订创建新版本，双方确认后生成一张租赁账单。模拟支付按合同整个租期一次结算。同一账单重试返回原结果。拒绝草案或意向保留房源原状态。
-- 退租按房东验收、租客核对、房东模拟退款的顺序办理；押金退清后合同结束并保持房源下架，房东可以再上架。评价由实际租客在合同结束后提交，每合同限一次。
-- 通用 JSON 响应包含 `code`、`message` 和 `data`。分页参数为 `page`、`page_size`。金额在核心房源、合同和账单接口中使用两位小数字符串。接口的日期时间使用 ISO 8601。
-- 站内消息、房源协商、公告、工单、举报处理、汇总 CSV 和管理员参数接口均可通过 Swagger 联调。智能体找房、合同解读、智能客服、智能审核和会话质检留到后续阶段。
-
-## 验证
-
-`python -m pytest tests -q` 运行 API 基础测试。完整租赁流程测试使用独立的 `house_rental_test*` 数据库、Redis 逻辑库和测试文件桶。用同一建表镜像在空测试库完成初始化，再用以下环境变量执行迁移和测试。
-
-```powershell
-$env:MYSQL_DATABASE='house_rental_test'
-$env:REDIS_DB='15'
-$env:MINIO_BUCKET='house-rental-test-files'
-$env:HOUSE_INTEGRATION='1'
-.\.venv\Scripts\python.exe -m alembic upgrade head
-.\.venv\Scripts\python.exe -m pytest tests -q
-```
-
-集成测试会写入虚构账号、房源、媒体和租赁记录。首次上线前，在独立环境验证 MySQL 快照恢复和 MinIO 对象迁移。
+仓库目前未附独立许可证。授权事项请联系项目维护者。
