@@ -173,16 +173,20 @@ try {
     $env:HOUSE_DEMO_VERIFICATION = '1'
     $env:HOUSE_PROXY_FILES = '1'
     $env:HOUSE_API_ORIGIN = $localApiUrl
+    $apiLog = Join-Path $runDir "api-$ApiPort.err.log"
+    $webLog = Join-Path $runDir "web-$WebPort.err.log"
     if (!$reuseApi) {
-        Start-Process -FilePath $python -ArgumentList @('-m','uvicorn','backend.main:app','--host','127.0.0.1','--port',"$ApiPort",'--reload','--reload-dir','backend') `
-            -WorkingDirectory $projectRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $runDir 'api.out.log') -RedirectStandardError (Join-Path $runDir 'api.err.log')
+        $appDirectory = '"' + $projectRoot + '"'
+        Start-Process -FilePath $python -ArgumentList @('-m','uvicorn','backend.main:app','--app-dir',$appDirectory,'--host','127.0.0.1','--port',"$ApiPort",'--reload','--reload-dir','backend') `
+            -WorkingDirectory $projectRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $runDir "api-$ApiPort.out.log") -RedirectStandardError $apiLog
     }
-    Wait-Web "$localApiUrl/api/health" (Join-Path $runDir 'api.err.log')
+    Wait-Web "$localApiUrl/api/health" $apiLog
     if (!$reuseWeb) {
-        Start-Process -FilePath 'node.exe' -ArgumentList @('node_modules/vite/bin/vite.js','preview','--host','127.0.0.1','--port',"$WebPort") `
-            -WorkingDirectory $frontend -WindowStyle Hidden -RedirectStandardOutput (Join-Path $runDir 'web.out.log') -RedirectStandardError (Join-Path $runDir 'web.err.log')
+        $viteScript = '"' + (Join-Path $frontend 'node_modules\vite\bin\vite.js') + '"'
+        Start-Process -FilePath 'node.exe' -ArgumentList @($viteScript,'preview','--host','127.0.0.1','--port',"$WebPort") `
+            -WorkingDirectory $frontend -WindowStyle Hidden -RedirectStandardOutput (Join-Path $runDir "web-$WebPort.out.log") -RedirectStandardError $webLog
     }
-    Wait-Web "$localWebUrl/api/health" (Join-Path $runDir 'web.err.log')
+    Wait-Web "$localWebUrl/api/health" $webLog
     Set-Content -LiteralPath $previewRecord -Value $ApiPort -Encoding ASCII
     Write-Host "Frontend: $localWebUrl/"
     Write-Host "API docs: $localApiUrl/docs"
