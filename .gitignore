@@ -5,8 +5,15 @@
 .python/
 .uv-cache/
 .registry-cache/
+.local-run/
 backups/
-docs/design/
+docs/design/*
+!docs/design/智能找房Agent详细设计.md
+/寓见房屋租赁原型V7(1)/
 *.dump
 __pycache__/
 .pytest_cache/
+frontend/node_modules/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/

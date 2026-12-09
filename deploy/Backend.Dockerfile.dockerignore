@@ -1,0 +1,8 @@
+**
+!backend/
+!backend/**
+!migrations/
+!migrations/**
+!requirements.txt
+!alembic.ini
+**/__pycache__/
