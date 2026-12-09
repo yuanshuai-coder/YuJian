@@ -1,6 +1,6 @@
 import { api, send } from "../api.js";
 import { $, escape as e, money } from "../ui.js";
-import { asset, head } from "../view-state.js";
+import { head, listingPhoto } from "../view-state.js";
 
 const moneyFields = ["budget_min", "budget"];
 const fields = ["district", "layout", ...moneyFields, "lease_months", "allow_pet"];
@@ -14,15 +14,14 @@ function options(list, selected) {
 }
 
 function card(house, reasons = []) {
-  const cover = asset(house.cover, "");
   return `<article class="agent-card">
-    <div class="agent-cover">${cover ? `<img src="${e(cover)}" alt="" width="48" height="48" loading="lazy">` : ""}<span>暂无图</span></div>
+    ${listingPhoto(house.cover, true)}
     <div class="agent-card-info">
       <a class="agent-listing-link" href="#detail/${Number(house.listing_id)}">${e(house.district)} · ${e(house.layout)}</a>
-      <div><strong>${money(house.rent_monthly)}</strong> / 月 · ${e(house.area_sqm)} m²</div>
+      <div class="agent-card-facts"><strong>${money(house.rent_monthly)}</strong> / 月 · ${e(house.area_sqm)} m²</div>
       ${reasons.length ? `<details><summary>推荐理由</summary><ul class="agent-reasons">${reasons.map(reason => `<li>${e(reason)}</li>`).join("")}</ul></details>` : ""}
     </div>
-    <label class="agent-compare-choice"><input type="checkbox" name="compare" value="${Number(house.listing_id)}">对比</label>
+    <label class="agent-compare-choice"><input type="checkbox" name="compare" aria-label="对比 ${e(house.district)} ${e(house.layout)}" value="${Number(house.listing_id)}">对比</label>
   </article>`;
 }
 
@@ -34,24 +33,37 @@ function priceSummary(filters) {
   return "";
 }
 
+function bubble(message, speaker = "assistant") {
+  const assistant = speaker === "assistant";
+  return `<div class="agent-message agent-${speaker}">
+    ${assistant ? '<span class="agent-avatar" aria-hidden="true">寓</span>' : ""}
+    <div class="agent-message-content">
+      <span class="agent-speaker">${assistant ? "找房助手" : "你"}</span>
+      <p class="agent-bubble">${e(message)}</p>
+    </div>
+  </div>`;
+}
+
+const welcome = () => bubble("你好！说说你的预算、想住的区域，或其他在意的事，我帮你一起找。");
+
 function results(data) {
-  if (!data) return "";
-  const notices = (data.notices || []).map(notice => `<p class="agent-notice muted">${e(notice)}</p>`).join("");
+  if (!data) return welcome();
+  const notices = (data.notices || []).map(notice => `<p class="agent-notice">${e(notice)}</p>`).join("");
   const text = data.reply || data.question?.text;
-  const reply = text ? `<p class="agent-bubble agent-assistant agent-reply" role="status">${e(text)}</p>` : "";
-  if (data.question || !data.candidates) return reply + notices;
-  if (data.status === "no_match") return `${reply}${notices}<h2 class="agent-result-label">暂无符合条件的房源</h2>`;
+  const reply = text ? bubble(text) : "";
+  if (data.question || !data.candidates) return `${reply}<div class="agent-result-extra">${notices}</div>`;
+  if (data.status === "no_match") return `${reply}<div class="agent-result-extra">${notices}<h2 class="agent-result-label">暂无符合条件的房源</h2></div>`;
   const { items, total, page, page_size: pageSize } = data.candidates;
   const recommended = new Set(data.recommendations.map(item => item.listing.listing_id));
   const remaining = items.filter(house => !recommended.has(house.listing_id));
-  return `${reply}${notices}<section class="agent-result-list" aria-label="推荐房源"><h2 class="agent-result-label">推荐房源</h2>
+  return `${reply}<div class="agent-result-extra">${notices}<section class="agent-result-list" aria-label="推荐房源"><h2 class="agent-result-label">推荐房源</h2>
     ${data.recommendations.map(item => card(item.listing, item.reasons)).join("")}</section>
     ${remaining.length ? `<details class="agent-result-list"><summary>更多匹配房源（本页 ${remaining.length} 套）</summary>${remaining.map(house => card(house)).join("")}</details>` : ""}
     <div class="row agent-result-actions">
       <button type="button" data-agent="compare" disabled>对比所选房源</button>
       ${page > 1 ? `<button type="button" data-agent="page" data-page="${page - 1}">上一页</button>` : ""}
       ${page * pageSize < total ? `<button type="button" data-agent="page" data-page="${page + 1}">下一页</button>` : ""}
-    </div><div id="agent-comparison"></div>`;
+    </div><div id="agent-comparison"></div></div>`;
 }
 
 export async function searchAgent() {
@@ -59,7 +71,7 @@ export async function searchAgent() {
   const saved = context?.filters || context || {};
   const budget = e(saved.budget);
   const lease = e(saved.lease_months);
-  return head("智能找房", "选好条件，和找房助手聊聊你的需求。") + `
+  return head("智能找房", "按你的需求找房，并说明每套房源的推荐理由。") + `
     <div id="agent-search" data-session="${e(context?.session_id)}">
       <form class="agent-chat">
         <details class="panel agent-conditions">
@@ -78,16 +90,18 @@ export async function searchAgent() {
         </div>
         </details>
         <section class="agent-conversation" aria-label="找房对话" tabindex="0">
-          <div id="agent-turns" role="log" aria-label="本页对话记录"></div>
-          <div id="agent-results">${context?.session_id ? results(context) : '<p class="agent-bubble agent-assistant">你好，我可以按预算、区域和租期帮你找房。你想找什么样的房子？</p>'}</div>
+          <div id="agent-turns"></div>
+          <div id="agent-results" aria-live="polite">${context?.session_id ? results(context) : welcome()}</div>
+          <div id="agent-pending"></div>
         </section>
         <div class="agent-composer panel">
-          <p class="muted" role="status" id="agent-status"></p>
-          <label>找房需求<textarea name="message" rows="2" maxlength="500"
-            placeholder="例如：想找月租 1400 左右的一室一厅"></textarea></label>
-          <div class="row">
-            <button class="primary" type="submit">发送</button>
+          <label for="agent-message" class="visually-hidden">找房需求</label>
+          <textarea id="agent-message" name="message" rows="2" maxlength="500"
+            placeholder="例如：想找月租 1400 左右的一室一厅"></textarea>
+          <div class="agent-composer-actions">
+            <p role="status" id="agent-status"></p>
             <button type="submit" name="skip">按现有条件找房</button>
+            <button class="primary" type="submit">发送</button>
           </div>
         </div>
       </form>
@@ -109,27 +123,12 @@ export function mountSearchAgent(root) {
   const form = $("form", root);
   const result = $("#agent-results", root);
   const turns = $("#agent-turns", root);
+  const pendingTurn = $("#agent-pending", root);
   const conversation = $(".agent-conversation", root);
   const status = $("#agent-status", root);
   let initial = Object.fromEntries(fields.map(field => [field, root.dataset.session ? form.elements[field].value : ""]));
   let busy = false;
   const chosen = () => [...root.querySelectorAll("input[name=compare]:checked")].map(input => input.value);
-
-  function showCover(image) {
-    if (image instanceof HTMLImageElement && image.parentElement?.classList.contains("agent-cover") && image.complete) {
-      image.hidden = image.naturalWidth <= 1 || image.naturalHeight <= 1;
-    }
-  }
-  root.addEventListener("load", event => showCover(event.target), true);
-  root.addEventListener("error", event => showCover(event.target), true);
-  result.querySelectorAll(".agent-cover img").forEach(showCover);
-
-  function appendTurn(message, speaker) {
-    const bubble = document.createElement("p");
-    bubble.className = `agent-bubble agent-${speaker}`;
-    bubble.textContent = message;
-    turns.append(bubble);
-  }
 
   async function perform(operation, pending) {
     if (busy) return;
@@ -148,7 +147,7 @@ export function mountSearchAgent(root) {
     }
   }
 
-  function update(data) {
+  function update(data, returnToComposer = false) {
     root.dataset.session = data?.session_id || "";
     initial = Object.fromEntries(fields.map(field => {
       const input = form.elements[field];
@@ -162,23 +161,30 @@ export function mountSearchAgent(root) {
     form.elements.message.value = "";
     $("#agent-price-summary", root).textContent = priceSummary(data?.filters);
     result.innerHTML = results(data);
-    result.querySelectorAll(".agent-cover img").forEach(showCover);
     requestAnimationFrame(() => {
       conversation.scrollTop = data ? result.offsetTop : 0;
-      if (data?.question) form.elements.message.focus({preventScroll:true});
+      if (returnToComposer || data?.question) form.elements.message.focus({preventScroll:true});
     });
   }
 
   function query(body, turn) {
     const session = root.dataset.session;
     return perform(async () => {
-      const data = await send("/agent/search", { ...body, ...(session ? { session_id: session } : {}) });
       if (turn) {
-        const previous = $(".agent-reply, .agent-bubble", result) || $("h2, .muted", result);
-        if (previous) appendTurn(previous.textContent, "assistant");
-        appendTurn(turn, "user");
+        pendingTurn.innerHTML = bubble(turn, "user");
+        conversation.scrollTop = conversation.scrollHeight;
       }
-      update(data);
+      try {
+        const data = await send("/agent/search", { ...body, ...(session ? { session_id: session } : {}) });
+        if (turn) {
+          const previous = $(".agent-message", result);
+          if (previous) turns.append(previous);
+          turns.append(pendingTurn.firstElementChild);
+        }
+        update(data, Boolean(turn));
+      } finally {
+        pendingTurn.replaceChildren();
+      }
     }, "正在查找房源…");
   }
 

@@ -51,24 +51,31 @@ async function submit(page, title, input = {}, files = {}) {
 const nav = (page, title) => page.getByRole("navigation", {name:"业务导航"}).getByRole("link", { name: title, exact:true }).click();
 const button = (page, name) => page.locator("#main").getByRole("button", { name, exact: true });
 
-test("租客、房东与运营通过真实接口完成租赁流程", async ({ browser, baseURL }) => {
+test("四种身份通过真实接口访问业务页面并完成租赁流程", async ({ browser, baseURL }) => {
   if (!(process.env.MYSQL_DATABASE || "").startsWith("house_rental_test")) {
     throw new Error("请先配置隔离测试数据库 house_rental_test*");
   }
   const staff = phone();
+  const admin = phone();
   execFileSync(process.env.HOUSE_PYTHON || (process.platform==="win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python"), [
-    "-c", "import os; from backend.core.security import hasher; from backend.infrastructure.database import engine,run; db=engine().connect(); run(db,\"INSERT INTO sys_user(phone,password_hash,role_code) VALUES (:phone,:digest,'operator')\",phone=os.environ['E2E_PHONE'],digest=hasher.hash(os.environ['E2E_PASSWORD'])); db.commit(); db.close()",
-  ], { cwd:root, env:{...process.env,E2E_PHONE:staff,E2E_PASSWORD:password} });
+    "-c", "import os; from backend.core.security import hasher; from backend.infrastructure.database import engine,run; db=engine().connect(); digest=hasher.hash(os.environ['E2E_PASSWORD']); run(db,\"INSERT INTO sys_user(phone,password_hash,role_code) VALUES (:staff,:digest,'operator'),(:admin,:digest,'admin')\",staff=os.environ['E2E_PHONE'],admin=os.environ['E2E_ADMIN'],digest=digest); db.commit(); db.close()",
+  ], { cwd:root, env:{...process.env,E2E_PHONE:staff,E2E_ADMIN:admin,E2E_PASSWORD:password} });
   const tenant = await browser.newPage({ baseURL, viewport:{width:390,height:844} });
   const owner = await browser.newPage({ baseURL });
   const ops = await browser.newPage({ baseURL });
+  const adminPage = await browser.newPage({ baseURL, viewport: { width:390, height:844 } });
   const errors = [];
-  for (const page of [tenant, owner, ops]) page.on("pageerror", error => errors.push(error.message));
+  for (const page of [tenant, owner, ops, adminPage]) page.on("pageerror", error => errors.push(error.message));
   const who = `演示房东${randomInt(1e7)}`;
   const district = `联调区${randomInt(1e7)}`;
   await register(tenant, phone(), "tenant");
   await register(owner, phone(), "landlord");
   await login(ops, staff);
+  await login(adminPage, admin);
+  await expect(adminPage.getByRole("heading", { name:"系统总览", exact:true })).toBeVisible();
+  await expect(adminPage.getByText("业务数据库")).toBeVisible();
+  await expect(adminPage.locator(".system-status .badge").filter({hasText:"正常"})).toHaveCount(2);
+  expect(await adminPage.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
   await nav(owner,"我的房源");
   await button(owner,"提交房东认证").click();
@@ -85,6 +92,10 @@ test("租客、房东与运营通过真实接口完成租赁流程", async ({ br
   await nav(ops,"审核待办");
   await ops.locator("article").filter({hasText:district}).getByRole("button",{name:"通过",exact:true}).click();
   await submit(ops,"通过房源");
+  await nav(ops,"审核历史");
+  await expect(ops.getByRole("heading", { name:"审核历史", exact:true })).toBeVisible();
+  await nav(ops,"资金流水");
+  await expect(ops.getByRole("heading", { name:"资金流水", exact:true })).toBeVisible();
 
   await nav(tenant,"智能找房");
   await tenant.getByText("找房条件", {exact:true}).click();
@@ -92,6 +103,8 @@ test("租客、房东与运营通过真实接口完成租赁流程", async ({ br
   await tenant.getByLabel("月租上限（元）").fill("1050");
   await button(tenant,"发送").click();
   await expect(tenant.getByRole("heading", {name:"推荐房源"})).toBeVisible();
+  await expect(tenant.locator(".agent-user .agent-bubble")).toHaveText("按已选条件找房");
+  await expect(tenant.locator(".agent-assistant .agent-bubble").first()).toBeVisible();
   await tenant.getByText("推荐理由", {exact:true}).first().click();
   await expect(tenant.getByText(/月租 ¥1000.00，符合 ¥1050.00/)).toBeVisible();
   await tenant.reload();
@@ -104,6 +117,7 @@ test("租客、房东与运营通过真实接口完成租赁流程", async ({ br
 
   await tenant.getByLabel("区域").fill(district);
   await button(tenant,"搜索房源").click();
+  await expect.poll(() => tenant.locator(".home-grid .listing-photo img").evaluate(img => img.complete && img.naturalWidth > 1)).toBe(true);
   await tenant.getByRole("link",{name:"查看房源"}).click();
   await expect(tenant.getByRole("heading",{name:"租金与费用"})).toBeVisible();
   await expect.poll(() => tenant.locator(".listing-detail img").evaluate(img=>img.complete && img.naturalWidth>0)).toBe(true);
@@ -127,6 +141,10 @@ test("租客、房东与运营通过真实接口完成租赁流程", async ({ br
   await submit(tenant,"建立求租档案",{budget_max:"2000",district});
   await button(tenant,"收藏").click();
   await expect(tenant.locator("#toast")).toHaveText("操作已完成");
+  const detailLocation = new URL(tenant.url()).hash;
+  await nav(tenant,"我的收藏");
+  await expect(tenant.getByRole("heading", {name:"我的收藏", exact:true})).toBeVisible();
+  await tenant.evaluate(hash => { location.hash=hash; }, detailLocation);
   await button(tenant,"申请看房").click();
   await submit(tenant,"申请看房",{start_time:localDateTime(2,10),end_time:localDateTime(2,11),note:district});
   await nav(owner,"消息中心");
@@ -151,8 +169,8 @@ test("租客、房东与运营通过真实接口完成租赁流程", async ({ br
   await submit(tenant,"确认合同");
   await nav(tenant,"账单与退租");
   await expect(tenant.getByText(/3,010\.00/)).toBeVisible();
-  await button(tenant,"模拟支付").click();
-  await submit(tenant,"模拟支付");
+  await button(tenant,"确认付款").click();
+  await submit(tenant,"确认付款");
   await nav(tenant,"意向与合同");
   await button(tenant,"办理入住交割").click();
   await submit(tenant,"入住交割",{checklist:"钥匙两把，设施完好"});
@@ -173,8 +191,8 @@ test("租客、房东与运营通过真实接口完成租赁流程", async ({ br
   await submit(tenant,"确认结算");
   await nav(owner,"意向与合同");
   await nav(owner,"账单与退租");
-  await button(owner,"模拟退款").click();
-  await submit(owner,"模拟退款");
+  await button(owner,"确认退款").click();
+  await submit(owner,"确认退款");
   await nav(tenant,"意向与合同");
   await button(tenant,"评价房源").click();
   await submit(tenant,"评价房源",{content:"联调评价"});

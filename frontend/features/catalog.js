@@ -1,6 +1,6 @@
 import { api, items } from "../api.js";
 import { action, empty, escape as e, money, panel, text } from "../ui.js";
-import { asset, head, list, photos, role } from "../view-state.js";
+import { asset, head, list, listingPhoto, role } from "../view-state.js";
 import { homeHero } from "./home-hero.js";
 
 const pageSize = 6;
@@ -26,10 +26,31 @@ function pagination(page, totalPages, filters) {
   </nav>`;
 }
 
-function houseCard(h, index) {
-  return `<article class="card"><img src="${e(asset(h.images?.[0],photos[index % photos.length]))}" alt="房屋室内示意" loading="lazy"><div class="card-body">
+function houseCard(h) {
+  return `<article class="card" data-listing-cover="${Number(h.listing_id)}">${listingPhoto(h.cover || h.images?.[0])}<div class="card-body">
     <h3>${e(h.district)} · ${e(h.layout)}</h3><p class="fine">${e(h.area_sqm)} m² · ${e(h.min_lease_months)} 个月起租${h.allow_pet ? " · 可养宠物" : ""}</p>
     <div class="row between"><span class="money">${money(h.rent_monthly)}<small class="fine"> / 月</small></span><a href="#detail/${Number(h.listing_id)}">查看房源</a></div></div></article>`;
+}
+
+export function observeListingCovers(root) {
+  const observer = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+      observer.unobserve(target);
+      const photo = target.querySelector(".listing-photo");
+      if (photo.querySelector("img")) continue;
+      api(`/listings/${target.dataset.listingCover}`).then(listing => {
+        const src = asset(listing.images?.[0], "");
+        if (!src || !photo.isConnected) return;
+        const image = document.createElement("img");
+        image.alt = "房源照片";
+        photo.append(image);
+        image.src = src;
+      }).catch(() => {});
+    }
+  }, { rootMargin: "120px" });
+  root.querySelectorAll("[data-listing-cover]").forEach(card => observer.observe(card));
+  return () => observer.disconnect();
 }
 
 export function homeFilters(query) {
@@ -76,12 +97,17 @@ export async function detail(id, backTo = "#home") {
   const actions = role()==="tenant" ? action("申请看房","view",id,true)+action("提交租赁意向","intent",id)+action("收藏","favorite",id)+action("联系房东","contact",id)+action("举报","report",id)
     : role()==="guest" ? action("登录后预约","login",id,true) : "";
   return `${head(`${e(h.district)} · ${e(h.layout)}`,"房源详情",`<a href="${e(backTo)}">返回房源</a>`)}
-    <section class="listing-detail"><img alt="房屋室内示意" src="${e(asset(h.images?.[0],photos[0]))}">
+    <section class="listing-detail">${listingPhoto(h.images?.[0])}
     <div class="panel"><h2>租金与费用</h2><ul class="money-grid">${keys.map(([title,k])=>`<li><small>${title}</small><br><strong class="money">${money(h[k])}</strong></li>`).join("")}</ul>
     <p class="muted">${e(h.area_sqm)} m² · 最短租期 ${e(h.min_lease_months)} 个月</p>
     <p>${e(h.address_detail || h.district)}</p><p>${e(h.available_time_note || "看房时间由房东确认")}</p>
     <div class="row">${actions}</div></div></section>${h.description ? panel("房源说明",`<p class="review-body">${e(h.description)}</p>`) : ""}
-    <h2>租住评价</h2>${list(reviews,r=>panel(`评分 ${e(r.rating)} / 5`,`<p class="review-body">${e(r.content)}</p>`),"暂无租住评价")}`;
+    <h2 class="page-subheading">租住评价</h2>${list(reviews,r=>panel(`评分 ${e(r.rating)} / 5`,`<p class="review-body">${e(r.content)}</p>`,"","h3"),"暂无租住评价","h3")}`;
 }
 
-export const favorites=async()=>head("我的收藏","保留感兴趣的在架房源。")+list(await items("/me/favorites"),(h,i)=>h.status==="listed"?houseCard(h,i):panel(`房源 #${h.listing_id}`,"<p>已下架</p>"));
+export async function favorites() {
+  const rows = await items("/me/favorites");
+  return head("我的收藏", "在这里找回你收藏的房源。") + (rows.length
+    ? `<div class="grid">${rows.map(h => h.status === "listed" ? houseCard(h) : panel(`房源编号 ${e(h.listing_id)}`, "<p class=\"muted\">该房源已下架。</p>")).join("")}</div>`
+    : empty("还没有收藏房源", "浏览房源时可在详情页添加收藏。"));
+}

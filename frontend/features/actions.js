@@ -30,7 +30,7 @@ export function createActions(render, loginMode) {
     withdraw:id=>fields("撤回意向",'<p>确认撤回本次租赁意向？</p>',()=>call(`/rental-intents/${id}/withdraw`)),
     confirm:id=>fields("确认合同",'<p>请核对租期、费用和合同条款。双方确认后将生成租赁账单。</p>',()=>call(`/contracts/${id}/confirmation`)),
     "reject-contract":id=>fields("拒绝合同",reason,d=>call(`/contracts/${id}/rejection`,d)),
-    pay:id=>fields("模拟支付",'<p class="notice">确认后将更新账单状态，不会实际扣款。</p>',()=>call(`/bills/${id}/mock-payment`),"确认模拟支付"),
+    pay:id=>fields("确认付款",'<p class="notice">本次仅登记付款状态，不会实际扣款。</p>',()=>call(`/bills/${id}/mock-payment`),"确认登记"),
     handover:async id=>{const existing=await api(`/contracts/${id}/handover`);
       fields("入住交割",existing?`<p class="review-body">${e(existing.checklist)}</p>`:note("填写交割清单","checklist","required"),
         async d=>{if(!existing)await send(`/contracts/${id}/handover`,d,"PUT");await call(`/contracts/${id}/handover/confirmation`);},"确认交割");},
@@ -38,7 +38,7 @@ export function createActions(render, loginMode) {
     inspect:id=>fields("退租验收",note("验收记录","inspection_note","required")+text("扣款金额","deduction_amount","number",'required min="0" step=".01"')+text("扣款依据","deduction_reason"),
       d=>call(`/bills/${id}/checkout-inspection`,d)),
     ack:id=>fields("确认结算",'<p>请核对应退金额。</p>',()=>call(`/bills/${id}/checkout-decision`,{decision:"confirm"})),
-    refund:id=>fields("模拟退款",'<p>确认把已核对金额通过平台模拟退回？</p>',()=>call(`/bills/${id}/mock-refund`)),
+    refund:id=>fields("确认退款",'<p class="notice">请核对应退金额。本次仅登记退款状态，不会实际转账。</p>',()=>call(`/bills/${id}/mock-refund`),"确认登记"),
     review:id=>fields("评价房源",pick("评分","rating",[[5,"5 分"],[4,"4 分"],[3,"3 分"],[2,"2 分"],[1,"1 分"]])+note("评价内容","content","required"),
       d=>call(`/contracts/${id}/review`,{...d,rating:Number(d.rating)})),
     cert:()=>fields("房东认证",'<p class="notice">证件号请脱敏，例如 99******01。星号前填 1–6 位、星号后填 1–4 位字母或数字，中间使用 3–16 个星号。请勿上传含完整证件号码的图片。</p>'

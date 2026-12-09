@@ -8,8 +8,8 @@ export const text = (label, name, kind = "text", extra = "") => `<label>${label}
 export const note = (label, name, extra = "") => `<label>${label}<textarea name="${name}" rows="3" ${extra}></textarea></label>`;
 export const pick = (label, name, options) => `<label>${label}<select name="${name}">${options.map(([value, title]) => `<option value="${value}">${title}</option>`).join("")}</select></label>`;
 export const action = (label, name, id, primary = false) => `<button type="button" data-action="${name}" data-id="${Number(id) || 0}" class="${primary ? "primary" : ""}">${label}</button>`;
-export const empty = (heading, sub) => `<section class="panel"><h2>${heading}</h2><p class="muted">${sub}</p></section>`;
-export const panel = (heading, detail, controls = "") => `<article class="panel"><div class="row between"><h2>${heading}</h2><div class="row">${controls}</div></div>${detail}</article>`;
+export const empty = (heading, sub = "", level = "h2") => `<section class="panel empty-state"><${level}>${heading}</${level}>${sub ? `<p class="muted">${sub}</p>` : ""}</section>`;
+export const panel = (heading, detail, controls = "", level = "h2") => `<article class="panel"><header class="panel-header"><${level}>${heading}</${level}>${controls ? `<div class="panel-actions">${controls}</div>` : ""}</header>${detail}</article>`;
 
 let timer;
 export function toast(message) {
