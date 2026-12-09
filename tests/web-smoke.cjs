@@ -36,7 +36,7 @@ async function main() {
       }
       const response = await page.goto(url);
       assert.equal(response.status(), 200);
-      await page.locator(".hero h1").waitFor();
+      await page.locator(".home-slide.is-shown").waitFor();
       assert.equal(await page.getByRole("navigation", { name: "业务导航" }).count(), 1);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       if (process.env.EXPECT_API === "1") {

@@ -13,5 +13,3 @@ export const nowDate = () => new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Sha
 export const head = (title, subtitle, actions = "") => `<header class="section-head"><div><h1>${title}</h1><p class="muted">${subtitle}</p></div><div class="row">${actions}</div></header>`;
 export const badge = value => `<span class="badge">${e(states[value] || value)}</span>`;
 export const list = (rows, view, title = "暂无记录") => rows.length ? `<div class="page-list">${rows.map(view).join("")}</div>` : empty(title, "新记录将显示在这里。");
-
-export const catalog = { filters: new URLSearchParams(), page: 1 };

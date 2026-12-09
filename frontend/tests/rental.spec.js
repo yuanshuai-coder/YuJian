@@ -12,7 +12,7 @@ const localDateTime = (day, hour) => `${future(day)}T${hour}:00`;
 
 async function open(page, route = "") {
   await page.goto(`/${route}`);
-  await expect(page.locator(".hero h1")).toBeVisible();
+  await expect(page.locator(".home-slide.is-shown")).toBeVisible();
 }
 
 async function register(page, userPhone, role) {
@@ -103,7 +103,7 @@ test("租客、房东与运营通过真实接口完成租赁流程", async ({ br
   await nav(tenant,"找好房");
 
   await tenant.getByLabel("区域").fill(district);
-  await button(tenant,"搜索好房").click();
+  await button(tenant,"搜索房源").click();
   await tenant.getByRole("link",{name:"查看房源"}).click();
   await expect(tenant.getByRole("heading",{name:"租金与费用"})).toBeVisible();
   await expect.poll(() => tenant.locator(".listing-detail img").evaluate(img=>img.complete && img.naturalWidth>0)).toBe(true);

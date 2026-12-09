@@ -1,6 +1,6 @@
 import { api, send, upload } from "../api.js";
 import { escape as e, formDialog, note, pick, text, toast } from "../ui.js";
-import { catalog, nowDate } from "../view-state.js";
+import { nowDate } from "../view-state.js";
 import { listingForm } from "./operations.js";
 
 export function createActions(render, loginMode) {
@@ -14,7 +14,7 @@ export function createActions(render, loginMode) {
     data=>call("/me/tenant-profile",{...data,district:data.district||null},"PUT"),"保存档案");
 
   return {
-    login:()=>loginMode(false), retry:render,prev:()=>{catalog.page--;render();},next:()=>{catalog.page++;render();},
+    login:()=>loginMode(false), retry:render,
     favorite:async id=>{if(!await api("/me/tenant-profile"))return profileForm();await call(`/me/favorites/${id}`,undefined,"PUT");},
     view:async id=>{if(!await api("/me/tenant-profile"))return profileForm();fields("申请看房",
       text("开始时间","start_time","datetime-local","required")+text("结束时间","end_time","datetime-local","required")+note("给房东的留言","note"),
