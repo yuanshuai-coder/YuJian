@@ -65,7 +65,7 @@ body[data-page="home"] {
 .home-slide-copy {
   align-self: center;
   min-width: 0;
-  padding: 2rem clamp(1.25rem, 4vw, 3.75rem) 4rem;
+  padding: 2rem clamp(1.25rem, 4vw, 3.75rem);
 }
 .home-slide-title {
   margin: 0 0 .8rem;
@@ -80,21 +80,6 @@ body[data-page="home"] {
   height: clamp(15rem, 23vw, 20rem);
   object-fit: cover;
 }
-.home-hero-controls { position: absolute; z-index: 1; left: clamp(1.25rem, 4vw, 3.75rem); bottom: 1rem; display: flex; align-items: center; gap: .2rem; }
-.home-hero-controls button {
-  display: grid;
-  place-items: center;
-  height: 36px;
-  width: 36px;
-  padding: 0;
-  background: transparent;
-  color: #fff9ed;
-  border-color: transparent;
-}
-.home-hero-controls button:focus-visible { outline-color: #fff9ed; }
-.home-hero-controls .home-rotation { border-color: #ffffff75; margin-right: .25rem; }
-.home-dot::after { content: ""; width: 8px; height: 8px; border: 1px solid #fff9ed; border-radius: 10px; }
-.home-dot[aria-pressed="true"]::after { width: 18px; background: #fff9ed; }
 .home-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .home-search {
@@ -139,9 +124,8 @@ body[data-page="home"] {
 }
 @media (max-width: 540px) {
   .home-slide { grid-template-columns: 1fr; grid-template-rows: 1fr 9rem; }
-  .home-slide-copy { padding: 1rem 1.25rem 3.75rem; }
+  .home-slide-copy { padding: 1.25rem; }
   .home-slide img { height: 9rem; }
-  .home-hero-controls { bottom: 9.65rem; }
   .home-search { gap: .65rem; padding: .75rem; }
   .home-pagination a { min-width: 34px; }
   #page-jump { flex-basis: 100%; margin: .25rem 0 0; }

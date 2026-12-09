@@ -51,20 +51,17 @@ test("页码跳转成功并保留筛选及浏览器历史", async ({ page }) => 
   await expect(page).toHaveURL(/page=11$/);
 });
 
-test("轮播支持自动切换、暂停及键盘选择", async ({ page }) => {
+test("三张标语自动循环且不显示手动控件", async ({ page }) => {
   await page.clock.install();
   await page.goto("/");
   const hero = page.getByRole("region", { name: "寓见寄语" });
-  await expect(hero.getByRole("button", { name: "显示第 1 条标语" })).toHaveAttribute("aria-pressed", "true");
-  await page.clock.runFor(6700);
-  await expect(hero.getByRole("button", { name: "显示第 2 条标语" })).toHaveAttribute("aria-pressed", "true");
-  await hero.getByRole("button", { name: "暂停自动轮播" }).click();
-  await expect(hero.getByRole("button", { name: "播放自动轮播" })).toBeVisible();
-  const third = hero.getByRole("button", { name: "显示第 3 条标语" });
-  await third.focus();
-  await page.keyboard.press("Enter");
-  await page.clock.runFor(6700);
-  await expect(third).toHaveAttribute("aria-pressed", "true");
+  const active = hero.locator(".home-slide.is-shown");
+  await expect(active).toContainText("在这座城");
+  await expect(hero.getByRole("button")).toHaveCount(0);
+  for (const title of ["把日子", "搬一次家", "在这座城"]) {
+    await page.clock.runFor(6500);
+    await expect(active).toContainText(title);
+  }
 });
 
 test("窄屏可浏览且减少动态效果时默认暂停", async ({ page }) => {
@@ -72,7 +69,7 @@ test("窄屏可浏览且减少动态效果时默认暂停", async ({ page }) => 
   for (const width of [320, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/");
-    await expect(page.getByRole("button", { name: "播放自动轮播" })).toBeVisible();
+    await expect(page.locator(".home-slide.is-shown")).toContainText("在这座城");
     await expect(page.getByRole("navigation", { name: "房源分页" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }
