@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#193d50">
+  <title>寓见 · 房屋租赁</title>
+  <link rel="icon" href="/assets/brand-logo.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">跳到正文</a>
+  <aside class="rail">
+    <a class="brand" href="#home"><img src="/assets/brand-logo.svg" alt=""><span>寓见<small>YUJIAN</small></span></a>
+    <nav id="navigation" aria-label="业务导航"></nav>
+  </aside>
+  <div class="workspace">
+    <header class="top">
+      <span id="breadcrumb">找好房</span>
+      <div class="top-actions"><span id="identity">访客</span><button id="account" type="button">登录 / 注册</button></div>
+    </header>
+    <main id="main" tabindex="-1"></main>
+    <footer><b>寓见 YUJIAN</b><span>让每一次租住，都安心一点。</span></footer>
+  </div>
+  <dialog id="dialog"><div class="dialog-head"><h2 id="dialog-title"></h2><button type="button" id="close-dialog" aria-label="关闭">×</button></div><div id="dialog-body"></div></dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>
