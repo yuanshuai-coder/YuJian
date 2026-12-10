@@ -22,8 +22,11 @@ listing_columns = ("district", "address_detail", "layout", "area_sqm", "orientat
                    "rent_monthly", "deposit_months", "service_fee", "other_fee", "min_lease_months",
                    "allow_pet", "available_time_note", "description")
 
-listing_conditions = """status='listed'
+PUBLIC_LISTINGS = "status='listed' AND approved_revision IS NOT NULL"
+
+listing_conditions = PUBLIC_LISTINGS + """
         AND (:district IS NULL OR district=:district) AND (:layout IS NULL OR layout=:layout)
+        AND (:budget_min IS NULL OR rent_monthly>=:budget_min)
         AND (:budget IS NULL OR rent_monthly<=:budget)
         AND (:lease_months IS NULL OR min_lease_months<=:lease_months)
         AND (:allow_pet IS NULL OR allow_pet=:allow_pet)"""

@@ -1,10 +1,10 @@
 import { api, items } from "../api.js";
-import { action, empty, escape as e, money, panel, text } from "../ui.js";
+import { action, empty, escape as e, money, panel, pick, text } from "../ui.js";
 import { asset, head, list, listingPhoto, role } from "../view-state.js";
 import { homeHero } from "./home-hero.js";
 
 const pageSize = 6;
-const filterKeys = ["district", "layout", "budget"];
+const filterKeys = ["district", "layout", "budget_min", "budget", "lease_months", "allow_pet"];
 
 export function homeLocation(filters, page = 1) {
   const query = new URLSearchParams(filters);
@@ -60,12 +60,80 @@ export function homeFilters(query) {
   }));
 }
 
-export function homeIntro(filters) {
+export function homeIntro() {
   return homeHero() + `<form id="search" class="home-search" aria-label="筛选房源">
-    ${text("区域","district","search",`value="${e(filters.get("district"))}" placeholder="例如 高新园区"`)}
-    ${text("户型","layout","search",`value="${e(filters.get("layout"))}" placeholder="例如 一室一厅"`)}
-    ${text("月租上限（元）","budget","number",`min="0" step="0.01" placeholder="不限" value="${e(filters.get("budget"))}"`)}
-    <button class="primary">搜索房源</button></form>`;
+    ${pick("区域", "district", [["", "不限"]])}
+    ${pick("户型", "layout", [["", "不限"]])}
+    ${text("月租下限（元）", "budget_min", "number", 'min="0" max="99999999.99" step="0.01" placeholder="不限"')}
+    ${text("月租上限（元）", "budget", "number", 'min="0" max="99999999.99" step="0.01" placeholder="不限"')}
+    ${text("预计租期（月）", "lease_months", "number", 'min="1" max="120" step="1" placeholder="不限"')}
+    ${pick("宠物要求", "allow_pet", [["", "不限"], ["true", "可养宠物"], ["false", "不允许养宠物"]])}
+    <div class="home-search-actions">
+      <div class="home-option-status"><span role="status"></span><button type="button" hidden>重试加载选项</button></div>
+      <button type="button" data-home-reset>清空筛选</button><button class="primary">搜索房源</button>
+    </div>
+  </form>`;
+}
+
+function setSelectValue(select, value) {
+  for (const option of select.querySelectorAll("[data-saved]")) option.remove();
+  if (value && ![...select.options].some(option => option.value === value)) {
+    const saved = new Option(value, value);
+    saved.dataset.saved = "";
+    select.add(saved);
+  }
+  select.value = value;
+}
+
+export function applyHomeFilters(form, filters) {
+  for (const key of filterKeys) {
+    const input = form.elements[key];
+    const value = filters.get(key) || "";
+    if (key === "district" || key === "layout") setSelectValue(input, value);
+    else input.value = value;
+  }
+  form.elements.budget.setCustomValidity("");
+}
+
+export function mountHomeFilters(form, submit) {
+  const status = form.querySelector('[role="status"]');
+  const retry = form.querySelector(".home-option-status button");
+  async function loadOptions() {
+    retry.hidden = true;
+    status.textContent = "正在加载区域和户型…";
+    try {
+      const available = await api("/listings/options");
+      for (const field of ["district", "layout"]) {
+        const select = form.elements[field];
+        const current = select.value;
+        select.replaceChildren(new Option("不限", ""), ...available[field].map(value => new Option(value, value)));
+        setSelectValue(select, current);
+      }
+      status.textContent = "";
+    } catch {
+      status.textContent = "区域和户型暂时无法加载。";
+      retry.hidden = false;
+    }
+  }
+  retry.addEventListener("click", loadOptions);
+  loadOptions();
+  form.querySelector("[data-home-reset]").addEventListener("click", () => {
+    const emptyFilters = new URLSearchParams();
+    applyHomeFilters(form, emptyFilters);
+    submit(emptyFilters);
+  });
+  form.addEventListener("input", () => form.elements.budget.setCustomValidity(""));
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const min = form.elements.budget_min.valueAsNumber;
+    const max = form.elements.budget.valueAsNumber;
+    if (min > max) {
+      form.elements.budget.setCustomValidity("月租上限不能低于下限。");
+      form.elements.budget.reportValidity();
+      return;
+    }
+    submit(homeFilters(new URLSearchParams(new FormData(form))));
+  });
 }
 
 export async function home(page, filters) {
@@ -85,7 +153,7 @@ export async function home(page, filters) {
     <p>${result.items.length ? `第 ${first}–${first + result.items.length - 1} 套，共 ${result.total} 套` : "共 0 套"}</p>
     </div>
     ${result.items.length ? `<div class="grid home-grid">${result.items.map(houseCard).join("")}</div>` : filters.size
-      ? empty("暂无符合条件的房源", "换个区域、户型或预算再试试。")
+      ? empty("暂无符合条件的房源", "调整筛选条件后再试。")
       : empty("暂无在架房源", "有房源上架后会显示在这里。")}
     ${pagination(actualPage, totalPages, filters)}
     ${announcements.length ? `<section class="home-announcements" aria-label="平台公告"><h2>平台公告</h2>${announcements.map(a => `<article><h3>${e(a.title)}</h3><p class="review-body">${e(a.content)}</p></article>`).join("")}</section>` : ""}` };

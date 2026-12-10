@@ -5,6 +5,7 @@ from backend.core.security import role
 from backend.core.responses import ok, require
 from backend.infrastructure.database import all_rows, one, page, run
 from backend.infrastructure.storage import asset_refs
+from backend.repositories import search as search_repository
 from backend.repositories.audit import audit
 from backend.repositories.listings import landlord, listing_columns, listing_conditions, listing_row, public_listing
 from backend.repositories.messages import notice
@@ -24,12 +25,17 @@ def submit_revision(db, listing_id, uid, revision, payload):
     return ok({"listing_id": listing_id, "revision_no": revision, "review_status": "pending"})
 
 
-def browse(db, district, layout, budget, lease_months, allow_pet, page_no, page_size):
+def browse(db, district, layout, budget, lease_months, allow_pet, page_no, page_size, *, budget_min=None):
+    require(budget_min is None or budget is None or budget_min <= budget, 422, "月租下限不能高于上限")
     result = page(db, f"SELECT * FROM house_listing WHERE {listing_conditions} ORDER BY listing_id DESC",
-        page=page_no, page_size=page_size, district=district, layout=layout, budget=budget,
+        page=page_no, page_size=page_size, district=district, layout=layout, budget=budget, budget_min=budget_min,
         lease_months=lease_months, allow_pet=allow_pet)
     result["items"] = [public_listing(row) for row in result["items"]]
     return ok(result)
+
+
+def filter_options():
+    return ok(search_repository.options())
 
 
 def compare(db, ids):

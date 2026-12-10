@@ -1,0 +1,155 @@
+body[data-page="chat"] { height: 100dvh; min-height: 26rem; }
+body[data-page="chat"] .workspace { min-height: 0; }
+body[data-page="chat"] footer { display: none; }
+body[data-page="chat"] main { display: flex; min-height: 0; padding-bottom: var(--gutter); }
+#chat-room {
+  display: grid;
+  grid-template-columns: minmax(13.5rem, 30%) minmax(0, 1fr);
+  width: 100%;
+  min-height: 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+#chat-room [hidden] { display: none; }
+.room-inbox, .room-thread { min-width: 0; min-height: 0; }
+.room-inbox { display: grid; grid-template-rows: auto minmax(0, 1fr); border-right: 1px solid var(--line); }
+.room-inbox h1 { margin: 0; padding: 1rem 1.15rem; font-size: 1.35rem; border-bottom: 1px solid var(--line); }
+#room-threads { overflow: auto; overscroll-behavior: contain; padding: .45rem; }
+.room-person {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: .6rem;
+  align-items: center;
+  padding: .65rem .55rem;
+  color: var(--ink);
+  text-decoration: none;
+  border-radius: 9px;
+}
+.room-person:hover, .room-person[aria-current="page"] { background: var(--sage); }
+.room-avatar {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: #dbe7db;
+  color: var(--green);
+  font-weight: 700;
+}
+.room-preview { display: grid; min-width: 0; }
+.room-listing, .room-snippet {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: .82rem;
+}
+.room-unread {
+  min-width: 1.4rem;
+  padding: .12rem .28rem;
+  border-radius: 1rem;
+  color: white;
+  background: var(--green);
+  font-size: .73rem;
+  text-align: center;
+}
+.room-pages { display: flex; gap: .45rem; flex-wrap: wrap; padding: .6rem .45rem; }
+.room-empty { padding: .8rem; margin: 0; color: var(--muted); }
+.room-thread { display: flex; flex-direction: column; background: #f1f4ee; }
+.room-header {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 64px;
+  padding: .65rem 1rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+.room-header h2 { margin: 0 0 .1rem; font-size: 1.05rem; }
+.room-header :is(a, span) { font-size: .86rem; color: var(--muted); }
+.room-header .room-back { display: none; }
+.room-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(.8rem, 2vw, 1.35rem);
+}
+.room-older { display: block; margin: 0 auto 1rem; font-size: .86rem; }
+.room-message { display: grid; justify-items: start; margin-bottom: .85rem; }
+.room-message.room-mine { justify-items: end; }
+.room-message p {
+  max-width: min(84%, 33rem);
+  margin: 0;
+  padding: .55rem .78rem;
+  border: 1px solid var(--line);
+  border-radius: 5px 12px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--paper);
+}
+.room-mine p { background: var(--green); color: white; border-color: var(--green); border-radius: 12px 5px 12px 12px; }
+.room-listing-card {
+  display: grid;
+  grid-template-columns: minmax(0, 43%) minmax(0, 1fr);
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+}
+.room-listing-visual { display: grid; min-height: 11rem; }
+.room-listing-visual .listing-photo { position: relative; }
+.room-listing-visual img { position: absolute; inset: 0; }
+.room-listing-content { min-width: 0; align-self: center; padding: .9rem clamp(.75rem, 2vw, 1.35rem); }
+.room-listing-card h3 { margin: 0 0 .36rem; font-size: 1.1rem; }
+.room-listing-rent small, .room-listing-meta { color: var(--muted); font-size: .8rem; }
+.room-listing-meta { display: flex; flex-wrap: wrap; gap: .4rem; margin: .45rem 0 0; padding: 0; list-style: none; }
+.room-listing-meta li { padding: .18rem .42rem; border-radius: 5px; background: #eaf0e7; }
+.room-listing-actions {
+  display: flex;
+  gap: .4rem .55rem;
+  align-items: center;
+  flex-wrap: wrap;
+  padding-top: .6rem;
+  margin-top: .6rem;
+  border-top: 1px solid var(--line);
+  font-size: .85rem;
+}
+.room-listing-actions button { padding: .4rem .58rem; }
+.room-message time { margin-top: .2rem; color: var(--muted); font-size: .75rem; }
+.room-compose {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: .6rem;
+  padding: .7rem;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+.room-compose textarea { min-height: 3rem; max-height: 8rem; resize: vertical; }
+.room-compose-actions { display: flex; gap: .35rem; align-items: end; }
+.room-compose button { min-height: 44px; }
+.room-status { margin: 0; padding: .25rem .7rem; color: var(--muted); font-size: .87rem; }
+.room-status:empty { display: none; }
+@media (max-width: 620px) {
+  #chat-room { grid-template-columns: minmax(0, 1fr); }
+  .room-inbox { border: 0; }
+  #chat-room:not([data-active]) .room-thread, #chat-room[data-active] .room-inbox { display: none; }
+  .room-header .room-back {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 8px;
+    background: var(--sage);
+    color: var(--green);
+    font-size: 1.65rem;
+    text-decoration: none;
+  }
+  .room-listing-card { grid-template-columns: minmax(0, 1fr); }
+  .room-listing-visual { min-height: 0; aspect-ratio: 2 / 1; }
+}

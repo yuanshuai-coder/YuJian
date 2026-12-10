@@ -34,8 +34,13 @@ export async function bills() {
 }
 
 const messageTitles = { viewing_request:"看房请求", reschedule:"改约请求", bill:"账单通知", contract:"合同通知", appointment:"预约通知", direct:"房源留言" };
-export async function messages() {
-  return head("消息中心","查看预约请求和业务进度。")+list(await items("/me/messages"),m=>panel(
-    Object.hasOwn(messageTitles, m.type) ? messageTitles[m.type] : "站内消息",`<p class="review-body">${e(m.content)}</p><small class="fine">${dateText(m.sent_at)}</small>`,
+export async function messages(conversation) {
+  const filters = new URLSearchParams({include_chat: "false"});
+  if (conversation) filters.set("conversation_id", conversation);
+  const back = conversation ? `<a href="${e(`#chat?${new URLSearchParams({conversation})}`)}">返回对话</a>` : "";
+  return head(conversation ? "本会话的看房请求" : "消息中心", "查看预约请求和业务进度。", back)+list(await items(`/me/messages?${filters}`),m=>panel(
+    Object.hasOwn(messageTitles, m.type) ? messageTitles[m.type] : "站内消息",`<p class="review-body">${e(m.content)}</p>
+      ${m.start_time && m.end_time ? `<p class="fine">${e(dateText(m.start_time))} 至 ${e(dateText(m.end_time))}</p>` : ""}
+      <small class="fine">${dateText(m.sent_at)}</small>`,
     role()==="landlord"&&["viewing_request","reschedule"].includes(m.type)?action("接受看房","accept-view",m.message_id,true)+action("拒绝","reject-view",m.message_id):""),"暂无站内消息");
 }

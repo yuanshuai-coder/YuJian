@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/home.css">
   <link rel="stylesheet" href="/chat.css">
+  <link rel="stylesheet" href="/chat-room.css">
   <script type="module" src="./app.js"></script>
 </head>
 <body>
@@ -16,7 +17,19 @@
   <header class="site-header">
     <a class="brand" href="#home"><img src="/assets/brand-logo.svg" alt=""><span>寓见</span></a>
     <nav id="navigation" aria-label="业务导航"></nav>
-    <div class="top-actions"><span id="identity">访客</span><button id="account" type="button">登录 / 注册</button></div>
+    <div class="top-actions">
+      <span id="identity">访客</span>
+      <button id="account" type="button">登录 / 注册</button>
+      <div id="tenant-account" hidden>
+        <button id="tenant-avatar" type="button" aria-label="租客个人菜单" aria-controls="tenant-menu" aria-expanded="false">
+          <span class="tenant-avatar-icon" aria-hidden="true"></span>
+        </button>
+        <nav id="tenant-menu" aria-label="租客个人菜单" hidden>
+          <div id="tenant-links"></div>
+          <button id="tenant-logout" type="button">退出登录</button>
+        </nav>
+      </div>
+    </div>
   </header>
   <div class="workspace">
     <main id="main" tabindex="-1"></main>

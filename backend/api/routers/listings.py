@@ -28,8 +28,14 @@ def clear_search_context(user: User):
 @router.get("/listings")
 def browse(db: DB, district: str | None = None, layout: str | None = None, budget: Money | None = None,
            lease_months: int | None = Query(None, ge=1, le=120), allow_pet: bool | None = None,
-           page_no: Page = 1, page_size: Size = 20):
-    return service.browse(db, district, layout, budget, lease_months, allow_pet, page_no, page_size)
+           page_no: Page = 1, page_size: Size = 20, budget_min: Money | None = None):
+    return service.browse(db, district, layout, budget, lease_months, allow_pet, page_no, page_size,
+                          budget_min=budget_min)
+
+
+@router.get("/listings/options")
+def filter_options():
+    return service.filter_options()
 
 
 @router.get("/listings/compare")

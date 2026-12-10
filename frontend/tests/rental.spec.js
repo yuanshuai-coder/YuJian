@@ -48,7 +48,13 @@ async function submit(page, title, input = {}, files = {}) {
   await expect(dialog, (await dialog.locator(".error").textContent()) || title).toBeHidden({ timeout: 12000 });
 }
 
-const nav = (page, title) => page.getByRole("navigation", {name:"业务导航"}).getByRole("link", { name: title, exact:true }).click();
+async function nav(page, title) {
+  const primary = page.getByRole("navigation", {name:"业务导航"}).getByRole("link", {name:title, exact:true});
+  if (await primary.count()) return primary.click();
+  await page.getByRole("button", {name:"租客个人菜单"}).click();
+  const label = {"看房预约":"我的预约", "意向与合同":"我的合同"}[title] || title;
+  return page.getByRole("navigation", {name:"租客个人菜单"}).getByRole("link", {name:label, exact:true}).click();
+}
 const button = (page, name) => page.locator("#main").getByRole("button", { name, exact: true });
 
 test("四种身份通过真实接口访问业务页面并完成租赁流程", async ({ browser, baseURL }) => {
@@ -101,7 +107,7 @@ test("四种身份通过真实接口访问业务页面并完成租赁流程", as
   await tenant.getByText("找房条件", {exact:true}).click();
   await tenant.getByLabel("区域", {exact:true}).selectOption(district);
   await tenant.getByLabel("月租上限（元）").fill("1050");
-  await button(tenant,"发送").click();
+  await button(tenant,"按现有条件找房").click();
   await expect(tenant.getByRole("heading", {name:"推荐房源"})).toBeVisible();
   await expect(tenant.locator(".agent-user .agent-bubble")).toHaveText("按已选条件找房");
   await expect(tenant.locator(".agent-assistant .agent-bubble").first()).toBeVisible();
@@ -115,7 +121,7 @@ test("四种身份通过真实接口访问业务页面并完成租赁流程", as
   await expect(tenant.getByLabel("区域", {exact:true})).toHaveValue("");
   await nav(tenant,"找好房");
 
-  await tenant.getByLabel("区域").fill(district);
+  await tenant.getByRole("combobox", {name: "区域", exact: true}).selectOption(district);
   await button(tenant,"搜索房源").click();
   await expect.poll(() => tenant.locator(".home-grid .listing-photo img").evaluate(img => img.complete && img.naturalWidth > 1)).toBe(true);
   await tenant.getByRole("link",{name:"查看房源"}).click();
@@ -123,7 +129,15 @@ test("四种身份通过真实接口访问业务页面并完成租赁流程", as
   await expect.poll(() => tenant.locator(".listing-detail img").evaluate(img=>img.complete && img.naturalWidth>0)).toBe(true);
   await expect.poll(() => tenant.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await button(tenant,"联系房东").click();
-  await submit(tenant,"联系房东",{content:`咨询 ${district}`});
+  await tenant.getByRole("textbox", {name:"输入消息"}).fill(`咨询 ${district}`);
+  await button(tenant,"发送").click();
+  await expect(tenant.getByText(`咨询 ${district}`, {exact:true}).last()).toBeVisible();
+  await nav(owner,"聊一聊");
+  await owner.locator("#room-threads a").filter({hasText:district}).click();
+  await owner.getByRole("textbox", {name:"输入消息"}).fill("您好，可以继续沟通看房时间。");
+  await button(owner,"发送").click();
+  await expect(tenant.locator("#room-messages").getByText("您好，可以继续沟通看房时间。")).toBeVisible();
+  await tenant.locator("#room-title a").click();
   await button(tenant,"举报").click();
   await submit(tenant,"举报房源",{report_type:"测试举报",content:district});
   await nav(ops,"举报处理");
@@ -202,6 +216,7 @@ test("四种身份通过真实接口访问业务页面并完成租赁流程", as
   await nav(ops,"客服工单");
   await ops.locator("article").filter({hasText:district}).getByRole("button",{name:"回复工单"}).click();
   await submit(ops,"回复客服工单",{content:"已回复"});
+  await tenant.getByRole("button",{name:"租客个人菜单"}).click();
   await tenant.getByRole("button",{name:"退出登录"}).click();
   await expect(tenant.locator("#identity")).toHaveText("访客");
   await tenant.reload();

@@ -3,6 +3,9 @@ import { expect, test } from "@playwright/test";
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/auth/session", route => route.fulfill({ json: { data: null } }));
   await page.route("**/api/announcements?*", route => route.fulfill({ json: { data: { items: [] } } }));
+  await page.route("**/api/listings/options", route => route.fulfill({
+    json: { data: { district: ["高新园区"], layout: ["一室一厅"] } },
+  }));
   await page.route("**/api/listings/7", route => route.fulfill({ json: { data: {
     district: "测试街区 2", layout: "一室一厅", area_sqm: 38,
     min_lease_months: 1, rent_monthly: 1400, deposit_amount: 1400, service_fee: 0, other_fee: 0,
@@ -31,16 +34,28 @@ test("页码跳转成功并保留筛选及浏览器历史", async ({ page }) => 
   await pagination.getByRole("spinbutton", { name: "目标页码" }).fill("10");
   await pagination.getByRole("button", { name: "跳转" }).click();
   await expect(pagination.locator('[aria-current="page"]')).toHaveText("10");
-  await page.getByRole("searchbox", { name: "区域" }).fill("高新园区");
+  await page.getByRole("combobox", { name: "区域" }).selectOption("高新园区");
+  await page.getByRole("combobox", { name: "户型" }).selectOption("一室一厅");
+  await page.getByLabel("月租下限（元）").fill("1200");
+  await page.getByLabel("月租上限（元）").fill("1500");
+  await page.getByLabel("预计租期（月）").fill("6");
+  await page.getByRole("combobox", { name: "宠物要求" }).selectOption("true");
   await page.getByRole("button", { name: "搜索房源" }).click();
+  await expect(page).toHaveURL(/budget_min=1200&budget=1500&lease_months=6&allow_pet=true/);
   await expect(pagination.locator('[aria-current="page"]')).toHaveText("1");
   await pagination.getByRole("link", { name: "第 2 页", exact: true }).click();
   await page.getByRole("link", { name: "查看房源" }).first().click();
   await page.getByRole("link", { name: "返回房源" }).click();
   await expect(pagination.locator('[aria-current="page"]')).toHaveText("2");
   await page.reload();
-  await expect(page.getByRole("searchbox", { name: "区域" })).toHaveValue("高新园区");
+  await expect(page.getByRole("combobox", { name: "区域" })).toHaveValue("高新园区");
+  await expect(page.getByRole("combobox", { name: "户型" })).toHaveValue("一室一厅");
+  await expect(page.getByLabel("月租下限（元）")).toHaveValue("1200");
+  await expect(page.getByRole("combobox", { name: "宠物要求" })).toHaveValue("true");
   await expect(pagination.locator('[aria-current="page"]')).toHaveText("2");
+  await page.getByRole("button", { name: "清空筛选" }).click();
+  await expect(page.getByRole("combobox", { name: "区域" })).toHaveValue("");
+  await expect(page.getByLabel("月租上限（元）")).toHaveValue("");
   await page.goto("/#home?district=%E9%AB%98%E6%96%B0%E5%9B%AD%E5%8C%BA");
   await pagination.getByRole("link", { name: "第 2 页", exact: true }).click();
   await expect(pagination.locator('[aria-current="page"]')).toHaveText("2");

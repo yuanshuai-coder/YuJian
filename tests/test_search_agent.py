@@ -4,7 +4,9 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.agents import model, search
+from backend.agents import model, search, workflow
+from backend.agents.prices import explicit_price, price_patch
+from backend.services.search import search_history
 from backend.main import app
 from backend.schemas.search import SearchRequest
 
@@ -141,3 +143,194 @@ def test_deepseek_json_transport_and_timeout(monkeypatch):
     with httpx.Client(base_url="https://api.deepseek.com", transport=httpx.MockTransport(timeout)) as client:
         monkeypatch.setattr(model, "client", lambda: client)
         assert model.complete_json(model.PARSE_PROMPT, {}) is None
+
+
+def test_review_can_reject_and_retry_once(monkeypatch):
+    calls = []
+
+    def complete(prompt, data, **kwargs):
+        calls.append(prompt)
+        if prompt == workflow.PLAN_PROMPT:
+            return {"intent": "chat"} if "review_feedback" not in data else {"intent": "recommend"}
+        assert kwargs["model_name"] == "deepseek-v4-pro"
+        return {"accepted": False, "feedback": "用户要求找房"} if len(calls) == 2 else {"accepted": True}
+
+    monkeypatch.setattr(model, "complete_json", complete)
+    assert workflow.classify("帮我找房", None, {}, {}).intent == "recommend"
+    assert calls == [workflow.PLAN_PROMPT, workflow.REVIEW_PROMPT] * 2
+
+
+def test_failed_review_never_reaches_inventory(monkeypatch):
+    monkeypatch.setattr(model, "configured", lambda: False)
+    monkeypatch.setattr(model, "complete_json", lambda prompt, *args, **kwargs:
+                        {"intent": "recommend"} if prompt == workflow.PLAN_PROMPT else {"accepted": False})
+    monkeypatch.setattr(workflow.repository, "find", lambda *args, **kwargs: pytest.fail("意图尚未通过复核"))
+    state = workflow.graph.invoke({"request": SearchRequest(action="message", message="帮我找房")})
+    assert state["result"]["status"] == "degraded"
+
+
+def test_budget_draft_and_all_answers_lead_to_ranked_results(candidate, monkeypatch):
+    from uuid import uuid4
+
+    houses = [(1, candidate | {"listing_id": id, "area_sqm": Decimal("35.00"), "deposit_amount": "1400.00",
+                              "rent_monthly": "1400.00"}) for id in (31, 32)]
+    calls = []
+
+    def complete(prompt, data, **kwargs):
+        calls.append(prompt)
+        if prompt == workflow.PLAN_PROMPT:
+            return {"intent": "recommend", "filters": {"budget_target": 1400}}
+        if prompt == workflow.REVIEW_PROMPT:
+            return {"accepted": True}
+        return {"scores": {"31": 55, "32": 90}}
+
+    def find(filters, page, size, *, shortlist):
+        assert shortlist == 8
+        assert filters.budget_min == Decimal("1260")
+        assert filters.budget == Decimal("1540")
+        return {"items": [house for _, house in houses], "total": 2, "page": page, "page_size": size}, houses
+
+    monkeypatch.setattr(model, "complete_json", complete)
+    monkeypatch.setattr(workflow.repository, "find", find)
+    monkeypatch.setattr(workflow.repository, "matching_options",
+                        lambda field, filters: {"district": ["沙河口区"], "layout": ["一室一厅"]}[field])
+    by_id = {house["listing_id"]: (revision, house) for revision, house in houses}
+    monkeypatch.setattr(workflow.repository, "public_matches", lambda ids, filters: [by_id[id] for id in ids])
+    session = uuid4()
+    initial = {"filters": {}, "request": SearchRequest(action="message", message="帮我找1400元左右的房")}
+    state = workflow.graph.invoke(initial)
+    assert state["filters"] == {}
+    assert state["draft"]["budget"] == "1540.00"
+    assert state["result"]["status"] == "needs_confirmation"
+    for field, choice in (("confirm", "confirm_search"), ("district", "any"), ("layout", "any"),
+                          ("lease_months", "6"), ("allow_pet", "pet")):
+        assert state["question"]["field"] == field
+        request = SearchRequest(action="choose", session_id=session, question_id=state["question"]["id"], choice=choice)
+        state = workflow.graph.invoke({key: value for key, value in (state | {"request": request}).items()
+                                       if key != "result"})
+    assert state["result"]["status"] == "matched"
+    assert state["ranked_ids"] == [32, 31]
+    assert state["filters"]["lease_months"] == 6
+    assert state["filters"]["allow_pet"] is True
+    assert calls == [workflow.PLAN_PROMPT, workflow.REVIEW_PROMPT, workflow.RANK_PROMPT]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_asking_for_district_choices_preserves_pending_turn(monkeypatch, legacy):
+    filters = {"budget_min": "1260.00", "budget": "1540.00", "budget_target": "1400"}
+    pending = {"field": "district", "id": "current-question", "text": "你想住在哪个区域？"}
+
+    def matching(field, conditions):
+        assert field == "district"
+        assert conditions.budget == Decimal("1540")
+        assert conditions.budget_min == Decimal("1260")
+        return ["沙河口区", "甘井子区"]
+
+    monkeypatch.setattr(search.repository, "matching_options", matching)
+    monkeypatch.setattr(search.repository, "options", lambda **_: {"district": ["沙河口区", "西岗区", "甘井子区"]})
+    monkeypatch.setattr(search.repository, "find", lambda *args, **kwargs: pytest.fail("咨询选项不能触发推荐"))
+    monkeypatch.setattr(model, "configured", lambda: True)
+    def complete(prompt, *args, **kwargs):
+        if prompt == workflow.PLAN_PROMPT:
+            return {"intent": "update", "filters": {"district": "西岗区"}}
+        if prompt == workflow.REVIEW_PROMPT:
+            return {"accepted": True}
+        return {"filters": {}}
+
+    monkeypatch.setattr(model, "complete_json", complete)
+    request = SearchRequest(action=None if legacy else "message", message="有什么区域可以选择")
+    state = (search.graph if legacy else workflow.graph).invoke(
+        {"request": request, "filters": filters, "question": pending, "rounds": 1, "resume_search": True})
+    assert "沙河口区" in state["result"]["reply"]
+    assert "甘井子区" in state["result"]["reply"]
+    assert "西岗区" not in state["result"]["reply"]
+    assert state["filters"] == filters
+    assert state["question"] == pending
+    assert state["rounds"] == 1
+
+
+def test_option_lookup_for_another_field_keeps_draft_and_question(monkeypatch):
+    filters = {"budget": "1500.00"}
+    draft = {"budget": "2000.00"}
+    question = {"field": "confirm", "id": "confirm-draft", "text": "请确认月租上限 2000 元。"}
+
+    def complete(prompt, data, **kwargs):
+        assert data["known_filters"] == filters
+        assert data["draft"] == draft
+        assert data["pending_question"] == question["text"]
+        if prompt == workflow.PLAN_PROMPT:
+            return {"intent": "options", "option_field": "layout"}
+        assert prompt == workflow.REVIEW_PROMPT
+        return {"accepted": True}
+
+    def matching(field, conditions):
+        assert field == "layout"
+        assert conditions.budget == Decimal("1500")
+        return []
+
+    monkeypatch.setattr(model, "configured", lambda: True)
+    monkeypatch.setattr(model, "complete_json", complete)
+    monkeypatch.setattr(search.repository, "options", lambda **_: {"layout": ["一室一厅"]})
+    monkeypatch.setattr(search.repository, "matching_options", matching)
+    state = workflow.graph.invoke({
+        "request": SearchRequest(action="message", message="先等等，能给我看看目前供应的房型吗"),
+        "filters": filters, "draft": draft, "question": question, "resume_search": True,
+    })
+    assert "当前条件下没有匹配" in state["result"]["reply"]
+    assert "全站在架房源的户型包括一室一厅" in state["result"]["reply"]
+    assert (state["filters"], state["draft"], state["question"], state["resume_search"]) == (
+        filters, draft, question, True)
+
+
+@pytest.mark.parametrize(("message", "expected"), [
+    ("1500以下", {"budget": Decimal("1500"), "budget_target": None}),
+    ("1200以上，1500以下", {"budget_min": Decimal("1200"), "budget": Decimal("1500"), "budget_target": None}),
+    ("取消预算上限", {"budget": None, "budget_target": None}),
+    ("预算不限", {"budget_min": None, "budget": None, "budget_target": None}),
+])
+def test_budget_updates_distinguish_single_bounds_from_reset(message, expected):
+    assert price_patch(explicit_price(message, None)) == expected
+
+
+def test_add_upper_bound_preserves_lower_bound_in_pending_draft(monkeypatch):
+    monkeypatch.setattr(model, "configured", lambda: False)
+    monkeypatch.setattr(model, "complete_json", lambda prompt, *_args, **_kwargs:
+                        {"intent": "update", "filters": {"budget": 1500}} if prompt == workflow.PLAN_PROMPT
+                        else {"accepted": True})
+    state = workflow.graph.invoke({
+        "request": SearchRequest(action="message", message="1500以下"),
+        "filters": {"district": "沙河口区"},
+        "draft": {"district": "沙河口区", "budget_min": "1200"},
+        "question": {"field": "confirm"},
+    })
+    assert state["filters"] == {"district": "沙河口区"}
+    assert state["draft"]["budget_min"] == "1200"
+    assert state["draft"]["budget"] == "1500"
+    assert "1200–1500" in state["result"]["reply"]
+
+
+def test_crossed_budget_bounds_preserve_the_current_condition(monkeypatch):
+    monkeypatch.setattr(model, "configured", lambda: False)
+    monkeypatch.setattr(model, "complete_json", lambda prompt, *_args, **_kwargs:
+                        {"intent": "update", "filters": {"budget": 1000}} if prompt == workflow.PLAN_PROMPT
+                        else {"accepted": True})
+    state = workflow.graph.invoke({
+        "request": SearchRequest(action="message", message="1000以下"),
+        "filters": {"budget_min": "1200", "budget": "1500"},
+    })
+    assert state["filters"] == {"budget_min": "1200", "budget": "1500"}
+    assert state.get("draft") is None
+    assert "冲突" in state["result"]["reply"]
+
+
+def test_history_keeps_recommendation_snapshot_after_follow_up():
+    house = {"listing_id": 41, "rent_monthly": "1400.00", "area_sqm": Decimal("35.20")}
+    cards = [{"listing": house, "reasons": ["月租符合预算。"], "evidence": {"rent_monthly": "1400.00"}}]
+    first = search_history({}, SearchRequest(action="search"),
+                           {"reply": "推荐一套。", "recommendations": cards})
+    second = search_history({"history": first}, SearchRequest(action="message", message="押金是多少？"),
+                            {"reply": "公开押金为 ¥1400.00。"})
+    assert second[0]["blocks"][1] == {"type": "recommendations", "items": [
+        cards[0] | {"listing": house | {"area_sqm": 35.2}},
+    ]}
+    assert search_history({"history": second}, SearchRequest(action="page"), {}) == second

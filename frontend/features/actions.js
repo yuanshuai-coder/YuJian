@@ -57,7 +57,7 @@ export function createActions(render, loginMode) {
     "reject-listing":(id,button)=>fields("驳回房源",reason,d=>call(`/ops/listings/${id}/decision`,{...d,decision:"reject",revision_no:Number(button.parentElement.dataset.revision)})),
     ticket:()=>fields("新建客服工单",text("主题","subject","text","required")+note("需要协助的事项","content","required"),d=>call("/me/support-tickets",d)),
     "reply-ticket":id=>fields("回复客服工单",note("回复内容","content","required"),d=>call(`/ops/support-tickets/${id}/reply`,d)),
-    contact:id=>fields("联系房东",note("留言","content","required maxlength=3000"),d=>call(`/listings/${id}/messages`,d)),
+    contact:id=>{ location.hash = `chat?listing=${id}`; },
     report:id=>fields("举报房源",text("举报类型","report_type","text","required maxlength=32")+note("举报说明","content","required maxlength=3000"),
       d=>call(`/listings/${id}/reports`,d)),
     "handle-report":id=>fields("处理举报",pick("处理结果","status",[["resolved","成立"],["rejected","不成立"]])

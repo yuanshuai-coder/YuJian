@@ -1,9 +1,14 @@
 import { getSession } from "./api.js";
 import { escape as e, empty } from "./ui.js";
 
-export const labels = { home:"找好房", searchAgent:"智能找房", favorites:"我的收藏", appointments:"看房预约", rentals:"意向与合同", bills:"账单与退租", messages:"消息中心", listings:"我的房源", audit:"审核待办", reviewHistory:"审核历史", operations:"运营工作台", adminOverview:"系统总览", payments:"资金流水", support:"客服工单", reports:"举报处理", announcements:"公告管理" };
+export const labels = { home:"找好房", searchAgent:"智能找房", chat:"聊一聊", favorites:"我的收藏", appointments:"看房预约", rentals:"意向与合同", bills:"账单与退租", messages:"消息中心", listings:"我的房源", audit:"审核待办", reviewHistory:"审核历史", operations:"运营工作台", adminOverview:"系统总览", payments:"资金流水", support:"客服工单", reports:"举报处理", announcements:"公告管理" };
 export const roles = { tenant:"租客", landlord:"房东", operator:"平台运营", admin:"系统管理员" };
-export const menus = { guest:["home"], tenant:["home","searchAgent","favorites","appointments","rentals","bills","messages","support"], landlord:["home","listings","appointments","rentals","bills","messages","support"], operator:["operations","audit","reviewHistory","reports","announcements","support","payments","home"], admin:["adminOverview","home"] };
+export const tenantNavigation = ["home", "searchAgent", "chat"];
+export const tenantPersonalLinks = {
+  favorites: labels.favorites, appointments: "我的预约", rentals: "我的合同",
+  bills: labels.bills, messages: labels.messages, support: labels.support,
+};
+export const menus = { guest:["home"], tenant:[...tenantNavigation, ...Object.keys(tenantPersonalLinks)], landlord:["home","listings","chat","appointments","rentals","bills","messages","support"], operator:["operations","audit","reviewHistory","reports","announcements","support","payments","home"], admin:["adminOverview","home"] };
 const states = {
   draft:["草案"], pending:["待确认","pending"], pending_review:["待审核","pending"], processing:["处理中","pending"],
   accepted:["已接受","positive"], approved:["已通过","positive"], rejected:["已拒绝","negative"],

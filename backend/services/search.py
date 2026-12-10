@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from redis.exceptions import WatchError
 
+from backend.agents import history, workflow
 from backend.agents.search import assistant_reply, graph, results_for
 from backend.core.responses import ok, require
 from backend.core.security import limited, role
@@ -24,7 +25,18 @@ def search_context(user):
     saved = json.loads(raw) if raw else None
     if not saved or not saved.get("session_id"):
         return ok(saved)
-    if saved["status"] in {"needs_clarification", "degraded"} and not saved["has_results"]:
+    if saved.get("workflow"):
+        if saved["status"] == "comparison":
+            homes = [item[1] for item in repository.public_matches(saved["ranked_ids"]) if item]
+            return ok(saved | {"comparison": homes})
+        if not saved["has_results"]:
+            return ok(saved)
+        filters = SearchContext.model_validate(saved["filters"])
+        candidates, _ = repository.find(filters, saved["page"], saved["page_size"])
+        top = [item for item in repository.public_matches(saved["ranked_ids"], filters) if item]
+        return ok(saved | workflow.recommendation_results(filters, candidates, top, saved.get("focus", [])) |
+                  {"status": "matched" if top else "no_match", "reply": assistant_reply(filters, candidates, top)})
+    if not saved["has_results"]:
         return ok(saved | {"candidates": None, "recommendations": []})
     filters = SearchContext.model_validate(saved["filters"])
     candidates, top = repository.find(filters, saved["page"], saved["page_size"])
@@ -47,6 +59,22 @@ def options(user):
     return ok(repository.options())
 
 
+def search_history(previous, body, result):
+    turns = previous.get("history")
+    if turns is None:
+        turns = []
+        if previous.get("reply"):
+            latest = {"reply": previous["reply"]}
+            if previous.get("has_results") and previous.get("ranked_ids"):
+                filters = SearchContext.model_validate(previous["filters"])
+                top = [item for item in repository.public_matches(previous["ranked_ids"], filters) if item]
+                latest |= workflow.recommendation_results(filters, None, top, previous.get("focus", []))
+            turns = [history.turn(latest)]
+    if body.action == "page":
+        return turns
+    return (turns + [history.turn(result, history.user_text(body, previous))])[-history.MAX_TURNS:]
+
+
 def search(body, user):
     uid = role(user, "tenant")
     limited(f"house:search-rate:{uid}", 24, 60)
@@ -57,15 +85,32 @@ def search(body, user):
     if body.session_id:
         require(previous.get("session_id") == str(body.session_id), 404,
                 "找房会话已失效，请保留当前条件重新开始")
-    state = graph.invoke({"request": body, "filters": previous.get("filters", {}),
-                          "question": previous.get("question"), "rounds": previous.get("rounds", 0),
-                          "focus": previous.get("focus", [])})
+    initial = {"request": body, "filters": previous.get("filters", {}),
+               "question": previous.get("question"), "rounds": previous.get("rounds", 0),
+               "focus": previous.get("focus", []), "notices": []}
+    if body.action:
+        initial |= {"draft": previous.get("draft"), "resume_search": previous.get("resume_search", False),
+                    "draft_focus": previous.get("draft_focus", []),
+                    "ranked_ids": previous.get("ranked_ids", [])}
+        if initial["question"] and not initial["question"].get("id"):
+            field = initial["question"].get("field")
+            initial["question"] = (workflow.clarification_question(field, initial["filters"])
+                                   if field in workflow.FIELDS else None)
+            initial["resume_search"] = initial["question"] is not None
+        state = workflow.graph.invoke(initial)
+    else:
+        state = graph.invoke(initial)
     filters = SearchContext.model_validate(state["filters"]).model_dump(mode="json", exclude_unset=True)
     result = state["result"]
     saved = {"session_id": str(body.session_id or uuid4()), "filters": filters, "question": state["question"],
              "rounds": state["rounds"], "notices": state["notices"], "status": result["status"],
              "has_results": result.get("candidates") is not None, "page": body.page, "page_size": body.page_size,
              "reply": result.get("reply"), "focus": state["focus"]}
+    if body.action:
+        saved |= {"workflow": True, "draft": state.get("draft"), "resume_search": state.get("resume_search", False),
+                  "draft_focus": state.get("draft_focus", []) if state.get("draft") else [],
+                  "ranked_ids": state.get("ranked_ids", []), "listing_action": result.get("listing_action"),
+                  "history": search_history(previous, body, result)}
     try:
         with cache.pipeline() as pipe:
             pipe.watch(key)

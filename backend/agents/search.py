@@ -3,7 +3,7 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
-from backend.agents import model
+from backend.agents import model, options
 from backend.agents.prices import PRICE_FIELDS, amount_text, explicit_price, price_patch, price_text
 from backend.repositories import search as repository
 from backend.schemas.listings import SearchContext
@@ -88,9 +88,20 @@ def merge_conditions(state):
     previous_filters = state.get("filters", {})
     manual = price_patch(request.filters.model_dump(exclude_unset=True))
     pending = previous_question["field"] if previous_question else None
+    option_field = options.requested_field(request.message, pending)
+    if option_field:
+        return {"filters": previous_filters, "question": previous_question, "rounds": state.get("rounds", 0),
+                "notices": [], "focus": state.get("focus", []),
+                "result": {"status": "options", "reply": options.reply(option_field, previous_filters, pending)}}
     fact = fact_question(request.message) if not manual and not previous_question else None
     extracted, notices, parsed, focus = parse(request.message, pending, previous_filters) if request.message and not fact else ({}, [], True, [])
     filters = previous_filters | extracted | manual
+    try:
+        SearchContext.model_validate(filters)
+    except ValidationError:
+        return {"filters": previous_filters, "question": previous_question, "rounds": state.get("rounds", 0),
+                "notices": notices, "focus": state.get("focus", []),
+                "result": {"status": "degraded", "reply": "这次变更和现有预算冲突，原条件已保留。请重新填写预算区间。"}}
     rounds = state.get("rounds", 0)
     question = None
     if parsed and not fact and not request.skip_clarification and (request.message or previous_question):
