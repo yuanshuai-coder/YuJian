@@ -22,6 +22,16 @@ class Register(Login):
     code: str = Field(pattern=r"^[0-9]{6}$")
 
 
+class PersonalInfo(Input):
+    display_name: str = Field(min_length=1, max_length=40)
+    avatar_key: str | None = Field(default=None, max_length=128)
+
+
+class PasswordChange(Input):
+    current_password: SecretStr = Field(min_length=8, max_length=128)
+    new_password: SecretStr = Field(min_length=8, max_length=128)
+
+
 class Profile(Input):
     budget_max: Annotated[Decimal, Field(gt=0, max_digits=10, decimal_places=2)]
     district: str | None = Field(default=None, max_length=64)

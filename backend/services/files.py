@@ -16,8 +16,9 @@ from backend.repositories.operations import config_int
 
 
 def upload(purpose, file, user, db):
-    uid = role(user, *({"tenant", "landlord"} if purpose == "handover" else {"landlord"}))
-    limit = config_int(db, "upload_limit_mb", 5) * 1024 * 1024
+    uid = role(user, *(("landlord",) if purpose == "listing" else ("tenant", "landlord")))
+    megabytes = config_int(db, "upload_limit_mb", 5)
+    limit = (min(2, megabytes) if purpose == "avatar" else megabytes) * 1024 * 1024
     data = file.file.read(limit + 1)
     require(len(data) <= limit, 413, "图片超过上传限制")
     formats = {
@@ -38,23 +39,36 @@ def upload_listing_media(file, user, db):
     return upload("listing", file, user, db)
 
 
-def download(key, user, db, if_none_match=""):
-    match = re.fullmatch(r"(listing|certification|handover)/([0-9]+)/[a-f0-9]{32}\.(jpg|png|webp)", key)
+def download(key, user, db, if_none_match="", *, conversation_listing_id=None, conversation_avatar_uid=None):
+    match = re.fullmatch(r"(listing|certification|handover|avatar)/([0-9]+)/[a-f0-9]{32}\.(jpg|png|webp)", key)
     require(match, 404, "附件不存在")
     purpose, owner, _ = match.groups()
+    require(conversation_listing_id is None or purpose == "listing", 404, "附件不存在")
+    require(conversation_avatar_uid is None or (purpose == "avatar" and int(owner) == conversation_avatar_uid),
+            404, "附件不存在")
     uid = user["user_id"] if user else 0
-    allowed = uid == int(owner)
+    allowed = uid == int(owner) or conversation_avatar_uid is not None
     public_listing = False
+    conversation_media = False
     if purpose == "listing":
         public_listing = bool(one(db, """SELECT 1 FROM listing_media m JOIN house_listing h USING(listing_id)
            WHERE m.object_url=:key AND h.status='listed'""", key=key))
         allowed = allowed or public_listing
-        if user and user["role_code"] == "operator":
+        if conversation_listing_id is not None:
+            conversation_media = bool(one(db, """SELECT 1 FROM listing_media m JOIN house_listing h USING(listing_id)
+                WHERE m.object_url=:key AND m.listing_id=:id AND m.media_type='image'
+                  AND h.approved_revision IS NOT NULL""", key=key, id=conversation_listing_id))
+            # This endpoint must only return media of the authorized conversation's listing.
+            allowed = conversation_media
+        elif user and user["role_code"] == "operator":
             allowed = allowed or one(db, """SELECT 1 FROM house_listing
                 WHERE JSON_CONTAINS(pending_revision,JSON_QUOTE(:key),'$.images')""", key=key)
     if purpose == "certification" and user and user["role_code"] == "operator":
-        allowed = one(db, """SELECT 1 FROM landlord_profile WHERE JSON_VALID(cert_material_refs)
-                   AND JSON_CONTAINS(cert_material_refs,JSON_QUOTE(:key))""", key=key)
+        allowed = one(db, """SELECT 1 FROM (
+            SELECT cert_material_refs FROM landlord_profile
+            UNION ALL SELECT cert_material_refs FROM tenant_certification
+          ) v WHERE JSON_VALID(v.cert_material_refs)
+            AND JSON_CONTAINS(v.cert_material_refs,JSON_QUOTE(:key)) LIMIT 1""", key=key)
     if purpose == "handover" and user and not allowed:
         allowed = one(db, """SELECT 1 FROM move_in_handover m JOIN lease_contract c USING(contract_id)
           JOIN rental_intent i USING(intent_id) JOIN tenant_profile t USING(tenant_id)
@@ -64,7 +78,7 @@ def download(key, user, db, if_none_match=""):
     require(allowed, 404, "附件不存在")
     proxy = getenv("HOUSE_PROXY_FILES") == "1"
     headers = {}
-    if public_listing and proxy:
+    if (public_listing or conversation_media or conversation_avatar_uid is not None) and proxy:
         # Uploads have unique object keys. Revalidate visibility on every conditional request.
         etag = f'"{key.rsplit("/", 1)[1]}"'
         headers = {"ETag": etag, "Cache-Control": "private, no-cache"}

@@ -1,7 +1,8 @@
-import { getSession, restoreSession, send, setSession } from "./api.js";
+import { api, getSession, restoreSession, send, setSession } from "./api.js";
 import { $, action, empty, escape as e, toast } from "./ui.js";
-import { labels, menus, role, roles, tenantNavigation, tenantPersonalLinks } from "./view-state.js";
+import { asset, labels, menus, profileNavigation, role, roles } from "./view-state.js";
 import { loginMode as showLogin, registrationEnabled } from "./features/account.js";
+import { defaultAvatar, mountPersonal, personal } from "./features/personal.js";
 import { createActions } from "./features/actions.js";
 import { home, homeFilters, homeIntro, homeLocation, applyHomeFilters, mountHomeFilters, detail, favorites, observeListingCovers } from "./features/catalog.js";
 import { mountHomeHero } from "./features/home-hero.js";
@@ -17,29 +18,67 @@ let unobserveCovers;
 let unmountChat;
 let lastHomeHash = "#home";
 const loginMode = register => showLogin(register, render);
-const pages = { home, searchAgent, chat, detail, favorites, appointments, bills, messages, rentals, audit, listings,
+const pages = { home, searchAgent, chat, detail, favorites, appointments, bills, messages, rentals, audit, listings, personal,
   operations: operatorOverview, adminOverview, payments, support, reports, reviewHistory, announcements };
 const acts = createActions(render, loginMode);
-const tenantAccount = $("#tenant-account");
-const tenantAvatar = $("#tenant-avatar");
-const tenantMenu = $("#tenant-menu");
+const profileAccount = $("#profile-account");
+const profileAvatar = $("#profile-avatar");
+const profileMenu = $("#profile-menu");
+const profilePhoto = $("#profile-photo");
 const account = $("#account");
-$("#tenant-links").innerHTML = Object.entries(tenantPersonalLinks)
-  .map(([key, label]) => `<a href="#${key}">${e(label)}</a>`).join("");
+const profileIcons = {
+  favorites: "M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2-5.5-2.9-5.5 2.9 1-6.2L3 9.6l6.2-.9z",
+  appointments: "M4 6h16v14H4zM8 3v6m8-6v6M4 11h16",
+  rentals: "M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6",
+  bills: "M5 3h14v18l-3-2-4 2-4-2-3 2zM8 8h8m-8 4h8",
+  messages: "M18 9a6 6 0 0 0-12 0v5l-2 3h16l-2-3zm-8 11a2 2 0 0 0 4 0",
+  support: "M4 12a8 8 0 0 1 16 0v4a4 4 0 0 1-4 4h-3M4 11h3v6H4zm13 0h3v6h-3z",
+  listings: "M3 11l9-8 9 8M5 10v10h14V10m-9 10v-5h4v5",
+  personal: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 8v-1a7 5 0 0 1 14 0v1",
+  logout: "M12 4H5v16h7m2-12 4 4-4 4m-5-4h10",
+};
+const profileIcon = key => `<svg class="profile-link-icon" viewBox="0 0 24 24" fill="none"
+  stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${profileIcons[key]}"/></svg>`;
+$("#profile-logout").insertAdjacentHTML("afterbegin", profileIcon("logout"));
 
-function setTenantMenu(open) {
-  tenantMenu.hidden = !open;
-  tenantAvatar.setAttribute("aria-expanded", String(open));
+let unreadRequest = 0;
+async function updateNotificationBadge() {
+  const count = $("#profile-notification-count");
+  const session = getSession();
+  if (!count || !session || document.hidden) return;
+  const request = ++unreadRequest;
+  try {
+    const {unread} = await api("/me/notifications/unread");
+    if (request !== unreadRequest || session !== getSession()) return;
+    count.hidden = !(unread > 0);
+    count.textContent = count.hidden ? "" : unread > 99 ? "99+" : String(unread);
+    count.setAttribute("aria-label", `${unread} 条未读通知`);
+  } catch {}
+}
+
+function setProfileMenu(open) {
+  profileMenu.hidden = !open;
+  profileAvatar.setAttribute("aria-expanded", String(open));
+  if (open) updateNotificationBadge();
 }
 
 function shell(name) {
   document.body.dataset.page = name;
   const identity = role();
+  const profile = profileNavigation[identity];
   const nav = $("#navigation");
   if (nav.dataset.role !== identity) {
     nav.dataset.role = identity;
-    const navigation = identity === "tenant" ? tenantNavigation : (menus[identity] || menus.guest);
+    const navigation = profile?.primary || menus[identity] || menus.guest;
     nav.innerHTML = navigation.map(key => `<a href="#${key}">${labels[key]}</a>`).join("");
+    $("#profile-links").innerHTML = Object.entries(profile?.personal || {})
+      .map(([key, label]) => `<a href="#${key}">${profileIcon(key)}<span>${e(label)}</span>${
+        key === "messages" ? '<span id="profile-notification-count" class="profile-unread" hidden></span>' : ""}</a>`).join("");
+    if (profile) {
+      const label = `${roles[identity]}个人菜单`;
+      profileAvatar.setAttribute("aria-label", label);
+      profileMenu.setAttribute("aria-label", label);
+    }
   }
   nav.querySelector("[aria-current]")?.removeAttribute("aria-current");
   const active = nav.querySelector(`[href="#${name === "detail" ? "home" : name}"]`);
@@ -50,11 +89,20 @@ function shell(name) {
     if (link.right > bounds.right) nav.scrollLeft += link.right - bounds.right;
     else if (link.left < bounds.left) nav.scrollLeft -= bounds.left - link.left;
   }
-  setTenantMenu(false);
-  tenantMenu.querySelector("[aria-current]")?.removeAttribute("aria-current");
-  tenantMenu.querySelector(`[href="#${name}"]`)?.setAttribute("aria-current", "page");
-  tenantAccount.hidden = identity !== "tenant";
-  account.hidden = identity === "tenant";
+  setProfileMenu(false);
+  profileMenu.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  profileMenu.querySelector(`[href="#${name}"]`)?.setAttribute("aria-current", "page");
+  profileAccount.hidden = !profile;
+  account.hidden = Boolean(profile);
+  if (profile) {
+    const photo = asset(getSession()?.avatar_url, defaultAvatar(identity));
+    if (profilePhoto.getAttribute("src") !== photo) profilePhoto.src = photo;
+    profilePhoto.hidden = false;
+    updateNotificationBadge();
+  } else {
+    profilePhoto.hidden = true;
+    profilePhoto.removeAttribute("src");
+  }
   $("#identity").textContent = roles[identity] || "访客";
   account.textContent = identity === "guest" ? (registrationEnabled ? "登录 / 注册" : "登录") : "退出登录";
 }
@@ -129,6 +177,11 @@ async function render(moveFocus = false) {
     }
     if (name === "searchAgent") mountSearchAgent($("#agent-search"));
     if (name === "chat") unmountChat = mountChat($("#chat-room"), new URLSearchParams(query));
+    if (name === "personal") mountPersonal($("#personal-page"), render);
+    if (name === "messages" && !query && profileNavigation[role()]) {
+      const ids = [...document.querySelectorAll("[data-unread-notification]")].map(item => Number(item.dataset.unreadNotification));
+      if (ids.length) send("/me/notifications/read", {ids}).then(updateNotificationBadge).catch(() => {});
+    }
     if (name === "adminOverview" || name === "operations") mountWorkbenchRange($("#main"), render);
   } catch (error) {
     if (version !== renderNonce) return;
@@ -152,23 +205,28 @@ async function signOut(button) {
 }
 
 account.onclick = () => getSession() ? signOut(account) : loginMode(false);
-$("#tenant-logout").onclick = event => signOut(event.currentTarget);
-tenantAvatar.onclick = () => setTenantMenu(tenantMenu.hidden);
-tenantMenu.addEventListener("click", event => {
+$("#profile-logout").onclick = event => signOut(event.currentTarget);
+profileAvatar.onclick = () => setProfileMenu(profileMenu.hidden);
+profilePhoto.addEventListener("error", () => {
+  const fallback = defaultAvatar(role());
+  if (profilePhoto.getAttribute("src") !== fallback) profilePhoto.src = fallback;
+});
+setInterval(updateNotificationBadge, 15000);
+profileMenu.addEventListener("click", event => {
   if (!event.target.closest("a")) return;
-  setTenantMenu(false);
-  tenantAvatar.focus({preventScroll: true});
+  setProfileMenu(false);
+  profileAvatar.focus({preventScroll: true});
 });
 document.addEventListener("click", event => {
-  if (!tenantMenu.hidden && !tenantAccount.contains(event.target)) setTenantMenu(false);
+  if (!profileMenu.hidden && !profileAccount.contains(event.target)) setProfileMenu(false);
 });
-tenantAccount.addEventListener("focusout", event => {
-  if (event.relatedTarget && !tenantAccount.contains(event.relatedTarget)) setTenantMenu(false);
+profileAccount.addEventListener("focusout", event => {
+  if (event.relatedTarget && !profileAccount.contains(event.relatedTarget)) setProfileMenu(false);
 });
 document.addEventListener("keydown", event => {
-  if (event.key !== "Escape" || tenantMenu.hidden) return;
-  setTenantMenu(false);
-  tenantAvatar.focus({preventScroll: true});
+  if (event.key !== "Escape" || profileMenu.hidden) return;
+  setProfileMenu(false);
+  profileAvatar.focus({preventScroll: true});
 });
 $("#main").addEventListener("click", async event => {
   const button=event.target.closest("[data-action]");

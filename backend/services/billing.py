@@ -5,7 +5,7 @@ from backend.core.security import role
 from backend.core.responses import require, ok
 from backend.infrastructure.database import one, page, run
 from backend.repositories.audit import audit
-from backend.repositories.messages import notice
+from backend.repositories.messages import notice, rental_event
 from backend.repositories.rentals import bill_sql
 from backend.services.contracts import contract
 
@@ -57,4 +57,5 @@ def mock_payment(bill_id, user, db):
     run(db, "UPDATE lease_contract SET status='movein' WHERE contract_id=:id", id=row["contract_id"])
     audit(db, uid, "mock_payment", "bill", bill_id, {"status": "unpaid"}, {"status": "paid", "txn_id": transaction})
     notice(db, lease["owner_user_id"], "bill", bill_id, "模拟付款已完成")
+    rental_event(db, lease, uid, "handover", row["contract_id"], "租赁账单已支付，可以开始入住交割")
     return ok({"status": "paid", "txn_id": transaction, "simulated": True})

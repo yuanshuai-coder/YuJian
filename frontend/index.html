@@ -20,13 +20,14 @@
     <div class="top-actions">
       <span id="identity">访客</span>
       <button id="account" type="button">登录 / 注册</button>
-      <div id="tenant-account" hidden>
-        <button id="tenant-avatar" type="button" aria-label="租客个人菜单" aria-controls="tenant-menu" aria-expanded="false">
-          <span class="tenant-avatar-icon" aria-hidden="true"></span>
+      <div id="profile-account" hidden>
+        <button id="profile-avatar" type="button" aria-label="个人菜单" aria-controls="profile-menu" aria-expanded="false">
+          <span class="profile-avatar-icon" aria-hidden="true"></span>
+          <img id="profile-photo" alt="" hidden>
         </button>
-        <nav id="tenant-menu" aria-label="租客个人菜单" hidden>
-          <div id="tenant-links"></div>
-          <button id="tenant-logout" type="button">退出登录</button>
+        <nav id="profile-menu" aria-label="个人菜单" hidden>
+          <div id="profile-links"></div>
+          <button id="profile-logout" type="button">退出登录</button>
         </nav>
       </div>
     </div>

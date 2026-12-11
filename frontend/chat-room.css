@@ -29,11 +29,12 @@ body[data-page="chat"] main { display: flex; min-height: 0; padding-bottom: var(
 }
 .room-person:hover, .room-person[aria-current="page"] { background: var(--sage); }
 .room-avatar {
-  display: grid;
-  place-items: center;
+  display: block;
   width: 36px;
   height: 36px;
-  border-radius: 11px;
+  flex: 0 0 36px;
+  border-radius: 50%;
+  object-fit: cover;
   background: #dbe7db;
   color: var(--green);
   font-weight: 700;
@@ -68,6 +69,11 @@ body[data-page="chat"] main { display: flex; min-height: 0; padding-bottom: var(
   background: var(--paper);
 }
 .room-header h2 { margin: 0 0 .1rem; font-size: 1.05rem; }
+.room-header #room-title { min-width: 0; }
+.room-peer-heading { display: flex; gap: .65rem; align-items: center; }
+.room-peer-heading > div { min-width: 0; overflow-wrap: anywhere; }
+.room-header-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .45rem; }
+.room-header-actions button { min-height: 34px; padding: .28rem .65rem; font-size: .82rem; }
 .room-header :is(a, span) { font-size: .86rem; color: var(--muted); }
 .room-header .room-back { display: none; }
 .room-scroll {
@@ -120,6 +126,14 @@ body[data-page="chat"] main { display: flex; min-height: 0; padding-bottom: var(
   font-size: .85rem;
 }
 .room-listing-actions button { padding: .4rem .58rem; }
+.room-business-card header { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; margin-bottom: .4rem; }
+.room-business-card h3 { margin: 0; }
+.room-business-property { padding-bottom: .5rem; margin-bottom: .5rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.room-business-property > strong { display: block; margin-bottom: .18rem; }
+.room-listing-meta:empty { display: none; }
+.room-business-card details { margin-top: .45rem; }
+.room-business-card summary { cursor: pointer; color: var(--green); }
+.room-business-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .92rem; }
 .room-message time { margin-top: .2rem; color: var(--muted); font-size: .75rem; }
 .room-compose {
   display: grid;

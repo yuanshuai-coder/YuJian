@@ -7,9 +7,54 @@ from sqlalchemy.exc import IntegrityError
 from backend.core.config import getenv
 from backend.infrastructure.database import engine, one, run
 from backend.infrastructure.cache import redis_client
+from backend.infrastructure.storage import asset_refs
 from backend.core.responses import ok, require
 from backend.core.security import dummy_hash, hasher, limited, role, session_key, session_seconds
 from backend.repositories.audit import audit
+
+
+def session_info(user):
+    avatar = user.get("avatar_key")
+    return {"role": user["role_code"], "display_name": user.get("display_name"),
+            "avatar_url": f"/api/files/{avatar}" if avatar else None}
+
+
+def personal_info(user, db):
+    uid = role(user, "tenant", "landlord")
+    row = one(db, "SELECT phone,role_code,display_name,avatar_key FROM sys_user WHERE user_id=:uid", uid=uid)
+    return ok(session_info(row) | {"phone_mask": row["phone"][:3] + "****" + row["phone"][-4:]})
+
+
+def save_personal_info(body, user, db):
+    uid = role(user, "tenant", "landlord")
+    changes = body.model_dump(exclude_unset=True)
+    if "avatar_key" in changes:
+        key = changes["avatar_key"]
+        if key:
+            asset_refs([key], "avatar", uid)
+        run(db, "UPDATE sys_user SET display_name=:display_name,avatar_key=:avatar_key WHERE user_id=:uid",
+            uid=uid, **changes)
+    else:
+        run(db, "UPDATE sys_user SET display_name=:display_name WHERE user_id=:uid", uid=uid, **changes)
+    return personal_info(user, db)
+
+
+def change_password(body, user, db):
+    uid = role(user, "tenant", "landlord")
+    limited(f"house:password-change:{uid}", 6, 300)
+    row = one(db, "SELECT password_hash,status,session_epoch FROM sys_user WHERE user_id=:uid FOR UPDATE", uid=uid)
+    require(row and row["status"] == 1 and row["session_epoch"] == user["session_epoch"], 401, "请重新登录")
+    current, new = body.current_password.get_secret_value(), body.new_password.get_secret_value()
+    try:
+        valid = hasher.verify(row["password_hash"], current)
+    except VerificationError:
+        valid = False
+    require(valid, 422, "当前密码不正确")
+    require(not secrets.compare_digest(current.encode(), new.encode()), 422, "新密码需要与当前密码不同")
+    run(db, """UPDATE sys_user SET password_hash=:digest,session_epoch=session_epoch+1,
+               failed_login_count=0,locked_until=NULL WHERE user_id=:uid""", digest=hasher.hash(new), uid=uid)
+    audit(db, uid, "change_password", "user", uid)
+    return ok()
 
 
 def verification_code(body, client_host):
@@ -71,7 +116,7 @@ def login(body, client_host):
     require(valid, 401, "账号或密码无效")
     token = secrets.token_urlsafe(32)
     redis_client().set(session_key(token), f"{uid}:{user['session_epoch']}", ex=session_seconds)
-    return ok({"access_token": token, "token_type": "bearer", "role": user["role_code"]})
+    return ok({"access_token": token, "token_type": "bearer"} | session_info(user))
 
 
 def logout(user, token):

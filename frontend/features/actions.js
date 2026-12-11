@@ -1,6 +1,6 @@
 import { api, send, upload } from "../api.js";
 import { escape as e, formDialog, note, pick, text, toast } from "../ui.js";
-import { nowDate } from "../view-state.js";
+import { asset, nowDate } from "../view-state.js";
 import { listingForm } from "./operations.js";
 
 export function createActions(render, loginMode) {
@@ -32,8 +32,21 @@ export function createActions(render, loginMode) {
     "reject-contract":id=>fields("拒绝合同",reason,d=>call(`/contracts/${id}/rejection`,d)),
     pay:id=>fields("确认付款",'<p class="notice">本次仅登记付款状态，不会实际扣款。</p>',()=>call(`/bills/${id}/mock-payment`),"确认登记"),
     handover:async id=>{const existing=await api(`/contracts/${id}/handover`);
-      fields("入住交割",existing?`<p class="review-body">${e(existing.checklist)}</p>`:note("填写交割清单","checklist","required"),
-        async d=>{if(!existing)await send(`/contracts/${id}/handover`,d,"PUT");await call(`/contracts/${id}/handover/confirmation`);},"确认交割");},
+      const photos = (existing?.photo_refs || []).map(ref => asset(`/api/files/${ref}`, "")).filter(Boolean);
+      const details = existing
+        ? `<p class="review-body">${e(existing.checklist)}</p>${photos.map((url, index) =>
+            `<p><a href="${e(url)}" target="_blank" rel="noopener">查看交割照片 ${index + 1}</a></p>`).join("")}`
+        : note("填写交割清单","checklist","required maxlength=5000")
+          + text("交割照片（可选）","photos","file",'multiple accept="image/jpeg,image/png,image/webp"');
+      fields("入住交割", details, async (d, form)=>{
+        if(!existing) {
+          const files = form.getAll("photos").filter(file => file.size);
+          if (files.length > 10) throw new Error("最多上传 10 张交割照片。");
+          const photos = await Promise.all(files.map(file => upload("handover", file)));
+          await send(`/contracts/${id}/handover`, {checklist:d.checklist, photos}, "PUT");
+        }
+        await call(`/contracts/${id}/handover/confirmation`);
+      },"确认交割");},
     checkout:id=>fields("申请退租",text("预计退租日期","requested_date","date","required")+reason,d=>call(`/contracts/${id}/checkout`,d)),
     inspect:id=>fields("退租验收",note("验收记录","inspection_note","required")+text("扣款金额","deduction_amount","number",'required min="0" step=".01"')+text("扣款依据","deduction_reason"),
       d=>call(`/bills/${id}/checkout-inspection`,d)),
@@ -52,6 +65,10 @@ export function createActions(render, loginMode) {
     }),
     "approve-cert":id=>fields("通过认证",'<p>确认已经核对材料？</p>',()=>call(`/ops/landlord-certifications/${id}/decision`,{decision:"approve"})),
     "reject-cert":id=>fields("驳回认证",reason,d=>call(`/ops/landlord-certifications/${id}/decision`,{...d,decision:"reject"})),
+    "approve-tenant-cert":id=>fields("通过租客实名认证",'<p>确认已经核对材料？</p>',
+      ()=>call(`/ops/tenant-certifications/${id}/decision`,{decision:"approve"})),
+    "reject-tenant-cert":id=>fields("驳回租客实名认证",reason,
+      d=>call(`/ops/tenant-certifications/${id}/decision`,{...d,decision:"reject"})),
     "approve-listing":(id,button)=>fields("通过房源",'<p>通过后将更新公开版本。</p>',
       ()=>call(`/ops/listings/${id}/decision`,{decision:"approve",revision_no:Number(button.parentElement.dataset.revision)})),
     "reject-listing":(id,button)=>fields("驳回房源",reason,d=>call(`/ops/listings/${id}/decision`,{...d,decision:"reject",revision_no:Number(button.parentElement.dataset.revision)})),

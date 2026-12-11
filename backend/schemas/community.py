@@ -9,6 +9,10 @@ class Text(Input):
     content: str = Field(min_length=1, max_length=3000)
 
 
+class NotificationRead(Input):
+    ids: list[int] = Field(min_length=1, max_length=50)
+
+
 class Review(Text):
     rating: int = Field(ge=1, le=5)
 

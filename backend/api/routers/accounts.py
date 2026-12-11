@@ -2,7 +2,7 @@ from fastapi import APIRouter, Request, Response
 from backend.api.dependencies import DB, SESSION_COOKIE, SessionToken, User
 from backend.core.config import getenv
 from backend.core.responses import ok, require
-from backend.schemas.accounts import PhoneInput, Login, Register, Profile
+from backend.schemas.accounts import PhoneInput, Login, PasswordChange, PersonalInfo, Register, Profile
 from backend.services import accounts as service
 
 
@@ -31,12 +31,30 @@ def browser_login(body: Login, request: Request, response: Response):
     data = service.login(body, request.client.host)["data"]
     response.set_cookie(SESSION_COOKIE, data["access_token"], httponly=True, samesite="strict",
                         secure=getenv("HOUSE_SESSION_COOKIE_SECURE") == "1", path="/api")
-    return ok({"role": data["role"]})
+    return ok({key: data[key] for key in ("role", "display_name", "avatar_url")})
 
 
 @router.get("/auth/session")
 def current_session(user: User):
-    return ok({"role": user["role_code"]})
+    return ok(service.session_info(user))
+
+
+@router.get("/me/personal-info")
+def personal_info(user: User, db: DB):
+    return service.personal_info(user, db)
+
+
+@router.put("/me/personal-info")
+def save_personal_info(body: PersonalInfo, user: User, db: DB):
+    return service.save_personal_info(body, user, db)
+
+
+@router.post("/me/password")
+def change_password(body: PasswordChange, user: User, db: DB, response: Response):
+    result = service.change_password(body, user, db)
+    response.delete_cookie(SESSION_COOKIE, path="/api", httponly=True, samesite="strict",
+                           secure=getenv("HOUSE_SESSION_COOKIE_SECURE") == "1")
+    return result
 
 
 @router.post("/auth/logout")

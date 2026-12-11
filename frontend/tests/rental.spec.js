@@ -51,9 +51,11 @@ async function submit(page, title, input = {}, files = {}) {
 async function nav(page, title) {
   const primary = page.getByRole("navigation", {name:"业务导航"}).getByRole("link", {name:title, exact:true});
   if (await primary.count()) return primary.click();
-  await page.getByRole("button", {name:"租客个人菜单"}).click();
-  const label = {"看房预约":"我的预约", "意向与合同":"我的合同"}[title] || title;
-  return page.getByRole("navigation", {name:"租客个人菜单"}).getByRole("link", {name:label, exact:true}).click();
+  const avatar = page.getByRole("button", {name:/^(租客|房东)个人菜单$/});
+  const isTenant = await avatar.getAttribute("aria-label") === "租客个人菜单";
+  await avatar.click();
+  const label = (isTenant && {"看房预约":"我的预约", "意向与合同":"我的合同"}[title]) || title;
+  return page.getByRole("navigation", {name:/^(租客|房东)个人菜单$/}).getByRole("link", {name:label, exact:true}).click();
 }
 const button = (page, name) => page.locator("#main").getByRole("button", { name, exact: true });
 
@@ -161,8 +163,9 @@ test("四种身份通过真实接口访问业务页面并完成租赁流程", as
   await tenant.evaluate(hash => { location.hash=hash; }, detailLocation);
   await button(tenant,"申请看房").click();
   await submit(tenant,"申请看房",{start_time:localDateTime(2,10),end_time:localDateTime(2,11),note:district});
-  await nav(owner,"消息中心");
-  await owner.locator("article").filter({hasText:district}).getByRole("button",{name:"接受看房"}).click();
+  await nav(owner,"聊一聊");
+  await owner.locator("#room-threads a").filter({hasText:district}).click();
+  await owner.getByRole("region",{name:"看房申请"}).filter({hasText:district}).getByRole("button",{name:"接受看房"}).click();
   await submit(owner,"接受看房");
   const detailHash = new URL(tenant.url()).hash;
   await nav(tenant,"看房预约");

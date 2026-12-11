@@ -8,7 +8,7 @@ from backend.infrastructure.database import one, run
 from backend.infrastructure.storage import asset_refs
 from backend.repositories.audit import audit
 from backend.repositories.listings import listing_row
-from backend.repositories.messages import notice
+from backend.repositories.messages import notice, rental_event
 from backend.services.billing import bill, settle, txn_id
 from backend.services.contracts import contract
 
@@ -29,6 +29,7 @@ def save_handover(contract_id, body, user, db):
       VALUES (:id,:checklist,:photos) AS incoming ON DUPLICATE KEY UPDATE
       checklist=incoming.checklist,photo_refs=incoming.photo_refs,tenant_confirmed_at=NULL,landlord_confirmed_at=NULL""",
         id=contract_id, checklist=body.checklist, photos=json.dumps(body.photos))
+    rental_event(db, row, user["user_id"], "handover", contract_id, "已提交交割清单，请核对物料和交割照片")
     return get_handover(contract_id, user, db)
 
 
@@ -42,6 +43,9 @@ def confirm_handover(contract_id, user, db):
         run(db, f"UPDATE move_in_handover SET {own}=UTC_TIMESTAMP() WHERE contract_id=:id", id=contract_id)
     if row[other]:
         run(db, "UPDATE lease_contract SET status='active' WHERE contract_id=:id", id=contract_id)
+    if not row[own]:
+        rental_event(db, lease, user["user_id"], "handover", contract_id,
+                     "双方已确认交割" if row[other] else "已确认交割，等待对方确认")
     return ok({"status": "active" if row[other] else "movein"})
 
 
@@ -95,7 +99,8 @@ def acknowledge(bill_id, body, user, db):
         require(body.reason, 422, "请填写异议原因")
         run(db, "UPDATE rental_bill SET checkout_dispute=:reason WHERE bill_id=:id", reason=body.reason, id=bill_id)
     audit(db, user["user_id"], "checkout_decision", "bill", bill_id, after=body.model_dump())
-    notice(db, lease["owner_user_id"], "bill", bill_id, "租客已核对退租账单")
+    notice(db, lease["owner_user_id"], "bill", bill_id,
+           "租客已确认退租账单" if body.decision == "confirm" else "租客对退租账单提出异议")
     return ok({"status": body.decision})
 
 

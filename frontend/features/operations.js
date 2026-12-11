@@ -24,10 +24,13 @@ export async function listings() {
 }
 
 export async function audit() {
-  const [certs, homes] = await Promise.all([items("/ops/landlord-certifications"),items("/ops/listing-reviews")]);
+  const [certs, tenants, homes] = await Promise.all([items("/ops/landlord-certifications"),items("/ops/tenant-certifications"),items("/ops/listing-reviews")]);
   return head("审核待办","处理房东认证与房源上架或改价申请。",'<a href="#reviewHistory">查看审核历史</a>')+'<h2 class="page-subheading">房东认证</h2>'+
     list(certs,c=>panel(e(c.real_name),`<p>认证编号 ${e(c.landlord_id)} · 脱敏证件号 ${e(c.id_no_mask)}</p>${reviewFiles(c.cert_material_refs,"certification","认证材料")}`,
       action("通过","approve-cert",c.landlord_id,true)+action("驳回","reject-cert",c.landlord_id),"h3"),"暂无待审认证","h3")+
+    '<h2 class="page-subheading">租客实名认证</h2>'+list(tenants,c=>panel(e(c.real_name),
+      `<p>租客账号 #${e(c.user_id)} · 脱敏证件号 ${e(c.id_no_mask)}</p>${reviewFiles(c.cert_material_refs,"certification","认证材料")}`,
+      action("通过","approve-tenant-cert",c.user_id,true)+action("驳回","reject-tenant-cert",c.user_id),"h3"),"暂无待审认证","h3")+
     '<h2 class="page-subheading">房源审核</h2>'+list(homes,h=>panel(`${e(h.pending_revision.district)} · ${e(h.pending_revision.layout)}`,
       `<p>房源编号 ${e(h.listing_id)} · 审核版本 ${e(h.revision_no)} · 月租 ${money(h.pending_revision.rent_monthly)}</p>
        <p>押金 ${e(h.pending_revision.deposit_months)} 个月 · 服务费 ${money(h.pending_revision.service_fee)} · 其他费用 ${money(h.pending_revision.other_fee)}</p>
@@ -41,7 +44,7 @@ export async function reviewHistory(rawPage) {
   return head("审核历史",`共 ${Number(total)} 条审核结果。`,'<a href="#audit">返回审核待办</a>')
     +list(rows,row=>{
       const title = row.kind === "listing" ? `房源 #${e(row.object_id)}${row.district ? ` · ${e(row.district)} · ${e(row.layout)}` : ""}`
-        : `房东认证 #${e(row.object_id)}`;
+        : `${row.kind === "tenant_certification" ? "租客" : "房东"}认证 #${e(row.object_id)}`;
       return panel(title, `<p>审核时间 ${e(dateText(row.reviewed_at))}${row.reviewer_id ? ` · 运营账号 #${e(row.reviewer_id)}` : ""}</p>
         ${row.reason ? `<p class="review-body">审核说明：${e(row.reason)}</p>` : ""}`,
         badge(row.decision === "approve" ? "approved" : "已驳回"));

@@ -49,7 +49,8 @@ def optional_user(token: SessionToken, credentials: Credentials):
         return None
     user_id, epoch = session.split(":", 1)
     with engine().connect() as db:
-        user = one(db, "SELECT user_id,role_code,status,session_epoch FROM sys_user WHERE user_id=:uid", uid=user_id)
+        user = one(db, """SELECT user_id,role_code,status,session_epoch,display_name,avatar_key
+                         FROM sys_user WHERE user_id=:uid""", uid=user_id)
     if not user or user["status"] != 1 or str(user["session_epoch"]) != epoch:
         cache.delete(session_key(token))
         require(not credentials, 401, "登录已失效")

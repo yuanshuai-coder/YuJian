@@ -1,11 +1,14 @@
 import { api, send } from "../api.js";
 import { $, action, escape as e, money } from "../ui.js";
-import { dateText, listingPhoto, role } from "../view-state.js";
+import { asset, badge, dateText, listingPhoto, role } from "../view-state.js";
+import { defaultAvatar } from "./personal.js";
 
 const PAGE_SIZE = 30;
 const chatHref = id => `#chat?${new URLSearchParams({conversation: id})}`;
 const threadPath = id => `/conversations/${encodeURIComponent(id)}`;
-const counterpart = row => role() === "tenant" ? "房东" : `租客${row.other_id ? ` #${row.other_id}` : ""}`;
+const counterpartRole = () => role() === "tenant" ? "landlord" : "tenant";
+const counterpart = row => `${row.other_name || (row.other_id ? `用户 #${row.other_id}` : "已注销用户")}（${counterpartRole() === "landlord" ? "房东" : "租客"}）`;
+const peerAvatar = row => `<img class="room-avatar" data-peer-avatar src="${e(asset(row.other_avatar, defaultAvatar(counterpartRole())))}" alt="">`;
 const homeLabel = row => [row.district, row.layout].filter(Boolean).join(" · ") || "房源已删除";
 
 export function chat() {
@@ -39,7 +42,7 @@ export function chat() {
 function threadLink(row, active) {
   const unread = Number(row.unread);
   return `<a class="room-person" href="${e(chatHref(row.conversation_id))}"${active ? ' aria-current="page"' : ""}>
-    <span class="room-avatar" aria-hidden="true">${role() === "tenant" ? "房" : "租"}</span>
+    ${peerAvatar(row)}
     <span class="room-preview">
       <strong>${e(counterpart(row))}</strong>
       <span class="room-listing">${e(homeLabel(row))}</span>
@@ -49,34 +52,74 @@ function threadLink(row, active) {
   </a>`;
 }
 
+function propertyCard(label, cover, contents, className = "") {
+  return `<section class="room-listing-card ${className}" aria-label="${e(label)}">
+    <div class="room-listing-visual">${listingPhoto(cover)}</div>
+    <div class="room-listing-content">${contents}</div>
+  </section>`;
+}
+
+function propertyFacts(card, rentCaption) {
+  return `${card.rent_monthly == null ? "" :
+    `<div class="room-listing-rent"><strong>${money(card.rent_monthly)}</strong><small> / 月${rentCaption}</small></div>`}
+    <ul class="room-listing-meta">
+      ${card.area_sqm == null ? "" : `<li>${e(card.area_sqm)} m²</li>`}
+      ${card.min_lease_months == null ? "" : `<li>${e(card.min_lease_months)} 个月起租</li>`}
+      ${card.allow_pet ? "<li>可养宠物</li>" : ""}
+    </ul>`;
+}
+
 function listingCard(card, thread) {
   const id = Number(card.listing_id);
   const publicListing = thread.listing_status === "listed";
   const landlord = role() === "landlord";
   const viewable = thread.listing_id && (publicListing || landlord);
-  const requestLink = `#messages?${new URLSearchParams({conversation: thread.conversation_id})}`;
-  return `<section class="room-listing-card" aria-label="房源卡片">
-    <div class="room-listing-visual">${listingPhoto(viewable ? card.cover : null)}</div>
-    <div class="room-listing-content">
-      <h3>${e(homeLabel(card))}</h3>
-      <div class="room-listing-rent"><strong>${money(card.rent_monthly)}</strong><small> / 月（发送时）</small></div>
-      <ul class="room-listing-meta">
-        <li>${e(card.area_sqm)} m²</li><li>${e(card.min_lease_months)} 个月起租</li>
-        ${card.allow_pet ? "<li>可养宠物</li>" : ""}
-        ${publicListing ? "" : "<li>当前不可预约</li>"}
-      </ul>
+  return propertyCard("房源卡片", thread.listing?.cover || (viewable ? card.cover : null), `
+      <h3>${e(homeLabel(card))}</h3>${propertyFacts(card, "（发送时）")}
+      ${publicListing ? "" : '<div class="room-listing-meta">当前不可预约</div>'}
       ${viewable ? `<div class="room-listing-actions">
         <a href="#detail/${id}">查看房源</a>
-        ${landlord ? `<a href="${e(requestLink)}">处理看房请求</a>` :
-        action("收藏房源", "favorite", id) + action("申请看房", "view", id, true)}
+        ${landlord ? "" : action("收藏房源", "favorite", id) + action("申请看房", "view", id, true)
+          + action("提交租赁意向", "intent", id)}
       </div>` : ""}
-    </div>
-  </section>`;
+  `);
 }
 
-function messageBubble(message, thread) {
+const cardActions = {
+  "accept-view": "接受看房", "reject-view": "拒绝看房", cancel: "取消预约",
+  "accept-intent": "接受意向", "reject-intent": "拒绝意向", withdraw: "撤回意向",
+  confirm: "确认合同", "reject-contract": "拒绝合同", handover: "办理入住交割", pay: "确认付款",
+  checkout: "申请退租", inspect: "退租验收", ack: "确认结算", refund: "确认退款",
+};
+
+function businessCard(card, description, showActions, thread) {
+  const controls = showActions ? card.actions
+    .filter(item => Object.hasOwn(cardActions, item.action))
+    .map(item => action(cardActions[item.action], item.action, item.id)).join("") : "";
+  const listing = thread.listing || thread;
+  const label = e(homeLabel(listing));
+  const listingLink = thread.listing_id && (thread.listing_status === "listed" || role() === "landlord")
+    ? `<a href="#detail/${Number(thread.listing_id)}">${label}</a>` : label;
+  return propertyCard(card.title, listing.cover, `
+    <header><h3>${e(card.title)}</h3>${card.status ? badge(card.status) : ""}</header>
+    <div class="room-business-property"><strong>${listingLink}</strong>${propertyFacts(listing, " · 房源月租")}</div>
+    ${description ? `<div class="room-business-text">${e(description)}</div>` : ""}
+    ${card.start_time ? `<div class="room-listing-meta">${e(dateText(card.start_time))} 至 ${e(dateText(card.end_time))}</div>` : ""}
+    ${card.move_in_date ? `<div class="room-listing-meta">入住 ${e(card.move_in_date)} · ${e(card.lease_months)} 个月</div>` : ""}
+    ${card.start_date ? `<div class="room-listing-meta">${e(card.start_date)} 至 ${e(card.end_date)} · 合同月租 ${money(card.amount)}</div>` :
+      card.amount != null ? `<div class="room-listing-meta">金额 ${money(card.amount)}</div>` : ""}
+    ${card.refund_amount != null ? `<div class="room-listing-meta">预计退回 ${money(card.refund_amount)}</div>` : ""}
+    ${card.notes ? `<details><summary>查看${card.start_date ? "合同条款" : "交割清单"}</summary>
+      <div class="room-business-text">${e(card.notes)}</div></details>` : ""}
+    ${card.needs_identity ? '<div class="room-business-text">签约前请完善<a href="#personal">实名认证</a>。</div>' : ""}
+    ${controls ? `<div class="room-listing-actions">${controls}</div>` : ""}
+  `, "room-business-card");
+}
+
+function messageBubble(message, thread, showActions) {
   return `<article class="room-message${message.mine ? " room-mine" : ""}">
-    ${message.listing_card ? listingCard(message.listing_card, thread) : `<p>${e(message.content)}</p>`}
+    ${message.listing_card ? listingCard(message.listing_card, thread) :
+      message.business_card ? businessCard(message.business_card, message.content, showActions, thread) : `<p>${e(message.content)}</p>`}
     <time datetime="${e(message.sent_at)}">${e(dateText(message.sent_at))}</time>
   </article>`;
 }
@@ -111,6 +154,12 @@ export function mountChat(root, params) {
   let closed = false;
 
   if (identifier || listing) root.dataset.active = "true";
+  root.addEventListener("error", event => {
+    const image = event.target;
+    if (!image.matches?.("[data-peer-avatar]")) return;
+    const fallback = defaultAvatar(counterpartRole());
+    if (image.getAttribute("src") !== fallback) image.src = fallback;
+  }, true);
 
   async function refreshInbox() {
     const pageNo = inboxPage;
@@ -132,14 +181,26 @@ export function mountChat(root, params) {
     heading.hidden = false;
     form.hidden = !conversation.listing_id;
     share.hidden = conversation.listing_status !== "listed";
-    title.innerHTML = `<h2>${e(counterpart(conversation))}</h2>
+    title.innerHTML = `<div class="room-peer-heading">${peerAvatar(conversation)}<div>
+      <h2>${e(counterpart(conversation))}</h2>
       ${conversation.listing_status === "listed"
         ? `<a href="#detail/${Number(conversation.listing_id)}">${e(homeLabel(conversation))}</a>`
-        : `<span>${e(homeLabel(conversation))}</span>`}`;
+        : `<span>${e(homeLabel(conversation))}</span>`}</div></div>
+      ${role() === "tenant" && conversation.listing_status === "listed" ? `<div class="room-header-actions">
+        ${action("申请看房", "view", conversation.listing_id)}${action("提交租赁意向", "intent", conversation.listing_id)}
+      </div>` : ""}`;
+  }
+
+  function showMessages() {
+    const latest = new Map(messages.filter(item => item.business_card?.key)
+      .map(item => [item.business_card.key, item.message_id]));
+    log.innerHTML = messages.map(item => messageBubble(item, conversation,
+      !item.business_card?.key || latest.get(item.business_card.key) === item.message_id)).join("")
+      || '<p class="room-empty">说说你想了解的房源信息。</p>';
   }
 
   async function markRead() {
-    const newestUnread = messages.findLast(item => !item.mine && !item.read_at);
+    const newestUnread = messages.findLast(item => (item.incoming ?? !item.mine) && !item.read_at);
     if (!newestUnread || document.hidden || newestUnread.message_id <= seenThrough) return;
     await send(`${threadPath(identifier)}/read?through=${newestUnread.message_id}`);
     seenThrough = Math.max(seenThrough, newestUnread.message_id);
@@ -147,10 +208,18 @@ export function mountChat(root, params) {
 
   async function loadMessages(initial = false, stickToBottom = false) {
     const after = initial ? null : messages.at(-1)?.message_id;
-    const page = await api(`${threadPath(identifier)}/messages${after ? `?after=${after}` : ""}`);
+    let page = await api(`${threadPath(identifier)}/messages${after ? `?after=${after}` : ""}`);
     if (closed) return;
-    const listingChanged = conversation?.listing_status !== page.conversation.listing_status;
-    if (initial || listingChanged) {
+    if (after && page.items.some(item => item.business_card)) {
+      const latest = await api(`${threadPath(identifier)}/messages`);
+      if (closed) return;
+      page = {...latest, items: mergeMessages(page.items, latest.items)};
+    }
+    const listingChanged = JSON.stringify(conversation?.listing) !== JSON.stringify(page.conversation.listing)
+      || conversation?.listing_status !== page.conversation.listing_status;
+    const peerChanged = conversation?.other_name !== page.conversation.other_name
+      || conversation?.other_avatar !== page.conversation.other_avatar;
+    if (initial || listingChanged || peerChanged) {
       conversation = page.conversation;
       showThread();
     }
@@ -158,7 +227,7 @@ export function mountChat(root, params) {
     if (initial || listingChanged || page.items.length) {
       const atBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 64;
       messages = initial ? page.items : mergeMessages(messages, page.items);
-      log.innerHTML = messages.map(item => messageBubble(item, conversation)).join("") || '<p class="room-empty">说说你想了解的房源信息。</p>';
+      showMessages();
       if (initial || stickToBottom || atBottom) scroll.scrollTop = scroll.scrollHeight;
     }
     if (initial || stickToBottom || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 64) {
@@ -267,7 +336,7 @@ export function mountChat(root, params) {
       const offset = scroll.scrollTop;
       older.hidden = !page.has_older;
       messages = mergeMessages(messages, page.items);
-      log.innerHTML = messages.map(item => messageBubble(item, conversation)).join("");
+      showMessages();
       scroll.scrollTop = offset + scroll.scrollHeight - height;
     } catch (error) {
       if (!closed) status.textContent = error.message;

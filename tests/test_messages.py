@@ -10,7 +10,8 @@ from backend.services import messages
 
 def test_chat_endpoints_require_login():
     client = TestClient(app)
-    for path in ("/api/me/conversations", "/api/listings/1/conversation", "/api/conversations/1:2:3/messages"):
+    for path in ("/api/me/conversations", "/api/listings/1/conversation", "/api/conversations/1:2:3/messages",
+                 "/api/conversations/1:2:3/cover", "/api/conversations/1:2:3/avatar", "/api/listings/1/contact-avatar"):
         assert client.get(path).status_code == 401
     assert client.post("/api/conversations/1:2:3/read?through=8").status_code == 401
     assert client.post("/api/listings/1/listing-card").status_code == 401
@@ -22,14 +23,14 @@ def test_conversation_bounds_and_read_scope(monkeypatch):
     operations = []
 
     def one(db, query, **params):
-        assert "(sender_id=:uid OR receiver_id=:uid)" in query
+        assert "(m.sender_id=:uid OR m.receiver_id=:uid)" in query
         if params["uid"] != 2:
             return None
         return {"conversation_id": "1:2:3", "listing_id": 1, "sender_id": 3, "receiver_id": 2,
                 "district": "沙河口区", "layout": "一室一厅", "listing_status": "listed"}
 
     def rows(db, query, **params):
-        assert "type='text'" in query and params["before"] == 9 and params["limit"] == 3
+        assert "conversation_id=:id" in query and params["before"] == 9 and params["limit"] == 3
         return [{"message_id": id} for id in (8, 7, 6)]
 
     monkeypatch.setattr(messages, "one", one)
@@ -68,23 +69,35 @@ def test_listing_card_uses_public_snapshot_from_the_server(monkeypatch):
     assert listing["address_detail"] not in writes["content"]
     monkeypatch.setattr(messages, "thread_info", lambda *_: {
         "conversation_id": "1:2:3", "listing_id": 1, "district": "沙河口区",
-        "layout": "一室一厅", "listing_status": "listed", "other_id": 2,
+        "layout": "一室一厅", "listing_status": "rented", "other_id": 2,
+        "has_cover": True, "other_name": "小寓", "has_avatar": True,
     })
-    photo_queries = []
-
-    def cover(db, query, **params):
-        photo_queries.append(params)
-        assert "approved_revision IS NOT NULL" in query and "p.user_id=:uid" in query
-        assert "ORDER BY m.sort_order,m.media_id" in query
-        return {"object_url": "listing/3/cover.jpg"}
-
-    monkeypatch.setattr(messages, "one", cover)
     monkeypatch.setattr(messages, "all_rows", lambda *_, **__: [
         {"message_id": 8, "content": writes["content"], "related_type": "listing_card"},
     ])
-    rows = messages.conversation_messages("1:2:3", {"user_id": 3, "role_code": "landlord"}, None,
-                                          before=None, after=None, size=40)["data"]["items"]
+    data = messages.conversation_messages("1:2:3", {"user_id": 3, "role_code": "landlord"}, None,
+                                          before=None, after=None, size=40)["data"]
+    rows = data["items"]
     assert rows[0]["content"] == "分享了房源"
     assert rows[0]["listing_card"]["rent_monthly"] == "1400.00"
-    assert rows[0]["listing_card"]["cover"] == "/api/files/listing/3/cover.jpg"
-    assert photo_queries == [{"id": 1, "uid": 3}]
+    assert rows[0]["listing_card"]["cover"] == "/api/conversations/1:2:3/cover"
+    assert data["conversation"]["listing"]["cover"] == rows[0]["listing_card"]["cover"]
+    assert data["conversation"]["other_name"] == "小寓"
+    assert data["conversation"]["other_avatar"] == "/api/conversations/1:2:3/avatar"
+
+
+def test_rental_cards_only_offer_relevant_actions(monkeypatch):
+    from backend.services import chat_cards
+
+    contract = {"status": "pending", "start_date": "2027-01-01", "end_date": "2027-04-01",
+                "rent_monthly": Decimal("1400"), "clause_text": "固定租期",
+                "tenant_confirmed_at": "2026-12-11", "landlord_confirmed_at": None}
+    monkeypatch.setattr(chat_cards, "one", lambda db, query, **params: None if "tenant_certification" in query else contract)
+    items = [{"type": "notice", "related_type": "contract", "related_id": 50}]
+    chat_cards.attach(None, items, {}, {"role_code": "tenant", "user_id": 2})
+    assert items[0]["business_card"]["actions"] == []
+    assert items[0]["business_card"]["needs_identity"]
+    chat_cards.attach(None, items, {}, {"role_code": "landlord"})
+    assert items[0]["business_card"]["actions"] == [
+        {"action": "confirm", "id": 50}, {"action": "reject-contract", "id": 50},
+    ]

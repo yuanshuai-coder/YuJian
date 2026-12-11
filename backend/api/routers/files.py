@@ -8,7 +8,7 @@ router = APIRouter(tags=["房源"])
 
 
 @router.post("/files/{purpose}")
-def upload(purpose: Literal["listing", "certification", "handover"], file: UploadFile, user: User, db: DB):
+def upload(purpose: Literal["listing", "certification", "handover", "avatar"], file: UploadFile, user: User, db: DB):
     return service.upload(purpose, file, user, db)
 
 

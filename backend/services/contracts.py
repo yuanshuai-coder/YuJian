@@ -9,7 +9,7 @@ from backend.core.responses import require, ok
 from backend.infrastructure.database import one, page, run
 from backend.repositories.audit import audit
 from backend.repositories.listings import listing_row
-from backend.repositories.messages import message, notice
+from backend.repositories.messages import message, notice, rental_event
 from backend.repositories.rentals import contract_sql, intent_row, intent_sql
 
 
@@ -171,4 +171,6 @@ def confirm_contract(contract_id, user, db):
     run(db, f"UPDATE lease_contract SET status=:status,{mine}=UTC_TIMESTAMP() WHERE contract_id=:id",
         status=status, id=contract_id)
     audit(db, uid, "confirm", "contract", contract_id, {"status": row["status"]}, {"status": status})
+    rental_event(db, row, uid, "contract", contract_id,
+                 "双方已确认合同" if bid else "已确认合同，等待对方确认")
     return ok({"status": status, "bill_id": bid})

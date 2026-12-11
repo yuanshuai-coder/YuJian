@@ -14,14 +14,14 @@ def history(user, db, page_no, page_size):
                    audited_at AS reviewed_at
             FROM listing_audit WHERE audit_action IN ('approve','reject')
             UNION ALL
-            SELECT log_id, 'certification', biz_id, operator_id,
+            SELECT log_id, CASE biz_type WHEN 'landlord' THEN 'certification' ELSE 'tenant_certification' END, biz_id, operator_id,
                    CASE JSON_UNQUOTE(JSON_EXTRACT(details,'$.status'))
                         WHEN '1' THEN 'approve' WHEN '2' THEN 'reject' END,
                    NULLIF(JSON_UNQUOTE(JSON_EXTRACT(details,'$.reason')), 'null'),
                    NULL, NULL, created_at
             FROM (
-                SELECT log_id, biz_id, operator_id, created_at, IF(JSON_VALID(after_json),after_json,'{}') AS details
-                FROM operation_log WHERE action_type='review' AND biz_type='landlord' AND biz_id IS NOT NULL
+                SELECT log_id, biz_type, biz_id, operator_id, created_at, IF(JSON_VALID(after_json),after_json,'{}') AS details
+                FROM operation_log WHERE action_type='review' AND biz_type IN ('landlord','tenant_certification') AND biz_id IS NOT NULL
             ) AS decisions
         ) AS history
         WHERE decision IS NOT NULL
