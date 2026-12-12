@@ -1,7 +1,8 @@
 param(
     [ValidateRange(1024, 65535)][int]$ApiPort = 8000,
     [ValidateRange(1024, 65535)][int]$WebPort = 18081,
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [switch]$NoBrowser
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,17 +20,52 @@ function Invoke-Checked([string]$Executable, [string[]]$Arguments) {
     }
 }
 
-function Get-ProjectListener([int]$Port, [string]$CommandPattern) {
-    $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
-    foreach ($listener in $listeners) {
-        $process = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)"
-        if ($listener.LocalAddress -ne '127.0.0.1' -or
-            $process.CommandLine -notmatch [regex]::Escape($projectRoot) -or
-            $process.CommandLine -notmatch $CommandPattern) {
-            throw "Port $Port is in use by $($process.Name) (PID $($listener.OwningProcess)). Choose a different port with -ApiPort or -WebPort."
+function Get-ListenerIds([int]$Port) {
+    Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty OwningProcess -Unique
+}
+
+function Clear-StartupPort([int]$Port, [string]$Label) {
+    Write-Host "  Checking $Port ($Label)"
+    $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $targets = foreach ($listenerId in @(Get-ListenerIds $Port)) {
+        $process = Get-CimInstance Win32_Process -Filter "ProcessId=$listenerId"
+        if (!$process) { continue }
+        # A Python/uvicorn reloader or Windows venv launcher can own the parent, not the socket.
+        $projectCommand = $process.CommandLine
+        $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($process.ParentProcessId)"
+        if ($parent -and $parent.Name -eq 'python.exe' -and $parent.CreationDate -le $process.CreationDate -and
+            $parent.CommandLine -match [regex]::Escape($projectRoot) -and $parent.CommandLine -match 'uvicorn.+backend\.main:app') {
+            $process = $parent
+            $projectCommand = $parent.CommandLine
         }
+        $projectProcess = $projectCommand -match [regex]::Escape($projectRoot) -and
+            $projectCommand -match 'uvicorn.+backend\.main:app|vite[\\/]+bin[\\/]+vite\.js'
+        $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid
+        $runningProcess = Get-Process -Id $process.ProcessId -ErrorAction SilentlyContinue
+        $service = Get-CimInstance Win32_Service -Filter "ProcessId=$($process.ProcessId)"
+        if (!$runningProcess) { continue }
+        if ($owner.Sid -ne $currentSid -or $process.ProcessId -eq $PID -or $service -or
+            !$process.ExecutablePath -or $process.ExecutablePath.StartsWith("$env:windir\", [StringComparison]::OrdinalIgnoreCase) -or
+            $process.Name -match '^(?:docker|com\.docker|wsl|vmmem|vpnkit|podman)' -or
+            (!$projectProcess -and ($runningProcess.MainWindowHandle -ne 0 -or $process.Name -match '^(?:pwsh|powershell|cmd|WindowsTerminal|Code|devenv)\.exe$'))) {
+            throw "Port $Port is held by a protected process: $($process.Name) (PID $listenerId). Close it or change the port."
+        }
+        [pscustomobject]@{ Listener = $listenerId; Process = $process; Project = $projectProcess }
     }
-    return ($listeners.Count -gt 0)
+    foreach ($target in $targets) {
+        if ($target.Listener -notin @(Get-ListenerIds $Port)) { continue }
+        $process = Get-CimInstance Win32_Process -Filter "ProcessId=$($target.Process.ProcessId)"
+        if (!$process -or $process.CreationDate -ne $target.Process.CreationDate) { throw "Port $Port changed owners. Run startup again." }
+        Write-Host "    Stopping $($process.Name) (PID $($process.ProcessId))"
+        if ($target.Project) { Invoke-Checked 'taskkill.exe' @('/PID', "$($process.ProcessId)", '/T', '/F') }
+        else { Stop-Process -Id $process.ProcessId -Force }
+    }
+    for ($attempt = 0; $attempt -lt 10; $attempt++) {
+        if (!@(Get-ListenerIds $Port).Count) { return }
+        Start-Sleep -Milliseconds 350
+    }
+    throw "Port $Port is still occupied. Check the listener and retry."
 }
 
 function Test-DockerEngine {
@@ -39,25 +75,30 @@ function Test-DockerEngine {
     } catch { return $false }
 }
 
-function Confirm-DependencyPorts {
+function Get-ComposeServices {
     $configuration = & docker compose config --format json
     if ($LASTEXITCODE -ne 0) { throw 'Could not read local Docker Compose configuration.' }
-    $services = ($configuration | Out-String | ConvertFrom-Json).services
+    return ($configuration | Out-String | ConvertFrom-Json).services
+}
+
+function Confirm-DependencyPorts($Services) {
+    $seen = @($ApiPort, $WebPort)
     foreach ($service in 'mysql', 'redis', 'minio') {
-        foreach ($mapping in $services.$service.ports) {
+        foreach ($mapping in $Services.$service.ports) {
             $port = [int]$mapping.published
-            if ($port -in @($ApiPort, $WebPort)) { throw "Port $port is reserved for $service in compose.yaml." }
-            $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)
-            if (!$listeners.Count) { continue }
+            if ($port -in $seen) { throw "Duplicate configured port $port ($service)." }
+            $seen += $port
             $active = @(docker compose ps --quiet --status running $service)
-            if ($LASTEXITCODE -ne 0 -or !$active.Count) { throw "Port $port is already occupied; it is required by $service." }
-            $published = & docker compose port $service $mapping.target
-            if ($LASTEXITCODE -ne 0 -or $published -ne "127.0.0.1:$port") {
-                throw "Port $port is already occupied; it does not match the running $service mapping."
+            if ($LASTEXITCODE -ne 0) { throw "Could not check the running $service container." }
+            if ($active.Count) {
+                $published = & docker compose port $service $mapping.target
+                if ($LASTEXITCODE -ne 0 -or $published -ne "127.0.0.1:$port") { throw "Running $service has unexpected port mappings. Check compose.yaml and .env." }
+                Write-Host "  Keeping $port ($service already running)"
+            } else {
+                Clear-StartupPort $port $service
             }
         }
     }
-    return $services.mysql.image
 }
 
 function Wait-Web([string]$Url, [string]$LogPath) {
@@ -107,8 +148,9 @@ function Confirm-FrontendInstallIsIdle {
 }
 
 Push-Location -LiteralPath $projectRoot
+$startupLock = $null
 try {
-    Write-Host '[1/3] Checking local environment'
+    Write-Host '[1/5] Checking local environment'
     foreach ($command in 'docker', 'uv', 'node', 'npm.cmd') {
         if (!(Get-Command $command -ErrorAction SilentlyContinue)) { throw "$command is required. Install Docker Desktop, uv, and Node.js." }
     }
@@ -121,21 +163,26 @@ try {
         throw 'Select the local Docker Desktop context and unset DOCKER_HOST before running this script.'
     }
 
-    Write-Host '[2/3] Checking frontend and API ports'
     if ($ApiPort -eq $WebPort) { throw 'The API and frontend ports must be different.' }
-    $reuseApi = Get-ProjectListener $ApiPort 'uvicorn.+backend\.main:app'
-    $reuseWeb = Get-ProjectListener $WebPort 'vite[\\/]+bin[\\/]+vite\.js.*preview'
-    $previewRecord = Join-Path $runDir "web-$WebPort.api"
-    if ($reuseWeb) {
-        $existingApi = if (Test-Path -LiteralPath $previewRecord) { (Get-Content -LiteralPath $previewRecord -Raw).Trim() } else { '8000' }
-        if ($existingApi -ne "$ApiPort") { throw 'Use a free -WebPort when changing the API port of a running preview.' }
-    }
     if ($CheckOnly) {
-        Write-Host ("Preflight passed. API: {0} (reuse={1}); Web: {2} (reuse={3})" -f $ApiPort,$reuseApi,$WebPort,$reuseWeb)
+        $ports = @($ApiPort, $WebPort, 13306, 6379, 9000, 9001)
+        if (Test-Path -LiteralPath '.env') {
+            $services = Get-ComposeServices
+            $ports = @($ApiPort, $WebPort) + @('mysql', 'redis', 'minio' | ForEach-Object { $services.$_.ports.published })
+        }
+        foreach ($port in $ports) {
+            $listeners = @(Get-ListenerIds $port)
+            $state = if ($listeners.Count) { "LISTEN PID $($listeners -join ', ')" } else { 'free' }
+            Write-Host "  ${port}: $state"
+        }
+        if (!(Test-DockerEngine)) { Write-Host 'Docker engine is not ready; normal startup will try to launch Docker Desktop.' }
         exit 0
     }
 
-    Write-Host '[3/3] Starting local dependencies and application'
+    New-Item -ItemType Directory -Path $runDir -Force | Out-Null
+    try { $startupLock = [IO.File]::Open((Join-Path $runDir 'startup.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch [IO.IOException] { throw 'Another local startup is already running.' }
+    Write-Host '[2/5] Preparing Docker containers'
     if (!(Test-DockerEngine)) {
         $desktop = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
         if (!(Test-Path -LiteralPath $desktop)) { throw 'Start Docker Desktop before running this script.' }
@@ -146,23 +193,29 @@ try {
         }
         if (!(Test-DockerEngine)) { throw 'Docker Desktop did not become ready. Check Docker Desktop and try again.' }
     }
-    New-Item -ItemType Directory -Path $runDir -Force | Out-Null
+    $dockerOS = & docker info --format '{{.OSType}}'
+    if ($LASTEXITCODE -ne 0 -or $dockerOS -ne 'linux') { throw 'Switch Docker Desktop to Linux containers.' }
     & (Join-Path $projectRoot 'docker\init-env.ps1')
-    $mysqlImage = Confirm-DependencyPorts
+    $services = Get-ComposeServices
+    $mysqlImageId = & docker image ls --quiet $services.mysql.image
+    if ($LASTEXITCODE -ne 0) { throw 'Could not check the local MySQL image.' }
+    if (!$mysqlImageId) { Invoke-Checked 'docker' @('compose','build','mysql') }
+    Invoke-Checked 'docker' @('compose','create','--no-recreate','--no-build','mysql','redis','minio')
 
+    Write-Host '[3/5] Checking dependency ports and starting containers'
+    Confirm-DependencyPorts $services
+    Invoke-Checked 'docker' @('compose','up','-d','--no-recreate','--no-build','--wait','--wait-timeout','120','mysql','redis','minio')
+
+    Write-Host '[4/5] Preparing application and migrating the database'
     if (!(Test-Path -LiteralPath $python)) { Invoke-Checked 'uv' @('venv','--python','3.11','.venv') }
     Sync-Dependencies 'requirements.txt' (Join-Path $runDir 'python-lock.sha256') (Test-Path -LiteralPath $python) {
         Invoke-Checked 'uv' @('pip','sync','--python',$python,'requirements.txt')
     }
     'from backend.core.config import getenv; assert getenv("MYSQL_HOST", "127.0.0.1") in {"127.0.0.1", "localhost", "::1"}, "The startup script requires a local MySQL server"' | & $python -
     if ($LASTEXITCODE -ne 0) { throw 'Check the local database settings in .env.' }
-    $mysqlImageId = & docker image ls --quiet $mysqlImage
-    if ($LASTEXITCODE -ne 0) { throw 'Could not check the local MySQL image.' }
-    if (!$mysqlImageId) {
-        Invoke-Checked 'docker' @('compose','build','mysql')
-    }
-    Invoke-Checked 'docker' @('compose','up','-d','--no-build','--wait','--wait-timeout','120','mysql','redis','minio')
     Invoke-Checked $python @('-m','alembic','upgrade','head')
+    Clear-StartupPort $ApiPort 'FastAPI'
+    Clear-StartupPort $WebPort 'Vite preview'
 
     if (!(Test-FrontendDependencies)) {
         Confirm-FrontendInstallIsIdle
@@ -170,30 +223,29 @@ try {
     }
     Invoke-Checked 'npm.cmd' @('--prefix','frontend','run','build')
 
+    Write-Host '[5/5] Starting backend and frontend'
     $env:HOUSE_DEMO_VERIFICATION = '1'
     $env:HOUSE_PROXY_FILES = '1'
     $env:HOUSE_API_ORIGIN = $localApiUrl
     $apiLog = Join-Path $runDir "api-$ApiPort.err.log"
     $webLog = Join-Path $runDir "web-$WebPort.err.log"
-    if (!$reuseApi) {
-        $appDirectory = '"' + $projectRoot + '"'
-        Start-Process -FilePath $python -ArgumentList @('-m','uvicorn','backend.main:app','--app-dir',$appDirectory,'--host','127.0.0.1','--port',"$ApiPort",'--reload','--reload-dir','backend') `
-            -WorkingDirectory $projectRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $runDir "api-$ApiPort.out.log") -RedirectStandardError $apiLog
-    }
+    $appDirectory = '"' + $projectRoot + '"'
+    Start-Process -FilePath $python -ArgumentList @('-m','uvicorn','backend.main:app','--app-dir',$appDirectory,'--host','127.0.0.1','--port',"$ApiPort") `
+        -WorkingDirectory $projectRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $runDir "api-$ApiPort.out.log") -RedirectStandardError $apiLog
     Wait-Web "$localApiUrl/api/health" $apiLog
-    if (!$reuseWeb) {
-        $viteScript = '"' + (Join-Path $frontend 'node_modules\vite\bin\vite.js') + '"'
-        Start-Process -FilePath 'node.exe' -ArgumentList @($viteScript,'preview','--host','127.0.0.1','--port',"$WebPort") `
-            -WorkingDirectory $frontend -WindowStyle Hidden -RedirectStandardOutput (Join-Path $runDir "web-$WebPort.out.log") -RedirectStandardError $webLog
-    }
+    $viteScript = '"' + (Join-Path $frontend 'node_modules\vite\bin\vite.js') + '"'
+    Start-Process -FilePath 'node.exe' -ArgumentList @($viteScript,'preview','--host','127.0.0.1','--port',"$WebPort",'--strictPort') `
+        -WorkingDirectory $frontend -WindowStyle Hidden -RedirectStandardOutput (Join-Path $runDir "web-$WebPort.out.log") -RedirectStandardError $webLog
     Wait-Web "$localWebUrl/api/health" $webLog
-    Set-Content -LiteralPath $previewRecord -Value $ApiPort -Encoding ASCII
+    Wait-Web "$localWebUrl/" $webLog
     Write-Host "Frontend: $localWebUrl/"
     Write-Host "API docs: $localApiUrl/docs"
     Write-Host "Logs:     $runDir"
+    if (!$NoBrowser) { Start-Process "$localWebUrl/" }
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
     exit 1
 } finally {
+    if ($startupLock) { $startupLock.Dispose() }
     Pop-Location
 }

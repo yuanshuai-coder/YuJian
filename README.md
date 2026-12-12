@@ -21,7 +21,7 @@
 
 ### Windows 一键启动
 
-安装并启动 Docker Desktop，准备 uv 和 Node.js 22.12+。[uv 安装说明](https://docs.astral.sh/uv/)
+准备 Windows 10/11、启用硬件虚拟化和 WSL 2 的 Docker Desktop（使用 Linux 容器）、Node.js 22.12+（含 npm）以及 uv。也支持 Node.js 20.19+ 的 20.x 版本。确认 `docker`、`node`、`npm`、`uv` 在 PATH 中。首次运行需要联网下载镜像、Python 3.11 和项目依赖，并完成 Docker Desktop 的首次设置。 [uv 安装说明](https://docs.astral.sh/uv/)
 
 ```powershell
 git clone https://github.com/yuanshuai-coder/YuJian.git
@@ -29,7 +29,7 @@ cd YuJian
 .\start-local.bat
 ```
 
-也可直接双击 [start-local.bat](start-local.bat)。脚本检查环境和端口，准备 Python 3.11 虚拟环境，启动本机 MySQL、Redis、MinIO，应用数据库迁移并启动前后端。
+也可直接双击 [start-local.bat](start-local.bat)。脚本会尝试启动 Docker Desktop，首次生成本地 `.env`，创建 MySQL、Redis、MinIO 容器，再逐个检查端口。已运行且端口映射正确的依赖容器会继续使用。占用所需端口的当前账号普通后台进程会被停止，系统服务、Docker 进程、其他用户进程和带主窗口的应用会显示 PID 并中止启动。随后脚本执行数据库迁移，启动前后端并在健康检查通过后打开浏览器。
 
 | 入口 | 默认地址 |
 | --- | --- |
@@ -37,7 +37,7 @@ cd YuJian
 | OpenAPI 文档 | [127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) |
 | 健康检查 | [127.0.0.1:8000/api/health](http://127.0.0.1:8000/api/health) |
 
-运行日志在 `.local-run/`。用 `start-local.bat -CheckOnly` 单独检查环境和端口，或用 `start-local.bat -ApiPort 18090 -WebPort 18181` 指定端口。容器端口、镜像和备份见 [Docker 开发指南](docker/README.md)。
+运行日志在 `.local-run/`。用 `start-local.bat -CheckOnly` 做只读预检，或用 `start-local.bat -ApiPort 18090 -WebPort 18181` 指定应用端口。`-NoBrowser` 可跳过自动打开浏览器。MySQL、Redis 和 MinIO 默认使用 `13306`、`6379`、`9000`、`9001`，数据库和文件会保存在 Docker 数据卷中。录屏前先试跑一次，提前下载所需依赖并准备演示账号和数据。 [Docker 开发指南](docker/README.md)
 
 ### 开发页面与准备账号
 
