@@ -38,6 +38,10 @@ class Visibility(Input):
     status: Literal["listed", "offline"]
 
 
+class ListingTakedown(Input):
+    reason: str = Field(min_length=1, max_length=255)
+
+
 class SearchContext(Input):
     district: str | None = Field(default=None, max_length=64)
     layout: str | None = Field(default=None, max_length=32)

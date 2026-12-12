@@ -1,5 +1,33 @@
 import { expect, test } from "@playwright/test";
 
+test("房东能从聊一聊看到未读的房源下架通知", async ({ page }) => {
+  let unread = 1;
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    let data = { items: [], total: 0 };
+    if (path === "/api/auth/session") data = { role: "landlord" };
+    if (path === "/api/me/notifications/unread") data = { unread };
+    if (path === "/api/me/notifications/read") {
+      expect(route.request().postDataJSON()).toEqual({ ids: [9] });
+      unread = 0;
+    }
+    if (path === "/api/me/messages") data = { items: [{
+      message_id: 9, type: "notice", sender_type: "system", related_type: "listing", related_id: 17,
+      content: "房源已被平台下架。原因：需要核实房源资料", sent_at: "2026-12-11T08:00:00Z",
+    }] };
+    return route.fulfill({ json: { data } });
+  });
+  await page.goto("/#chat");
+  const link = page.getByRole("link", { name: /平台通知/ });
+  await expect(link).toContainText("1");
+  await expect(page.locator(".profile-notification-dot")).toBeVisible();
+  await link.click();
+  await expect(page.getByRole("heading", { name: "房源下架通知" })).toBeVisible();
+  await expect(page.getByText("房源已被平台下架。原因：需要核实房源资料")).toBeVisible();
+  await expect(page.getByRole("link", { name: "查看房源 #17" })).toHaveAttribute("href", "#detail/17");
+  await expect(page.locator(".profile-notification-dot")).toBeHidden();
+});
+
 test("租客从头像打开个人页面，退出登录始终位于最后", async ({ page }) => {
   await page.setViewportSize({width: 360, height: 760});
   let tenant = true;

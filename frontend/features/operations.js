@@ -2,12 +2,12 @@ import { api, items } from "../api.js";
 import { action, escape as e, money, note, panel, text } from "../ui.js";
 import { badge, dateText, head, list, role } from "../view-state.js";
 
-export const listingForm = () => text("区域","district","text","required maxlength=64")+text("详细地址","address_detail","text","required maxlength=255")
+export const listingForm = (requiredImages = true) => text("区域","district","text","required maxlength=64")+text("详细地址","address_detail","text","required maxlength=255")
   +text("户型","layout","text","required maxlength=32")+text("面积（m²）","area_sqm","number",'required min=".01" step=".01"')
   +text("月租（元）","rent_monthly","number",'required min="0" step=".01"')+text("押金月数","deposit_months","number",'required min="0" max="3" value="1"')
   +text("服务费（元）","service_fee","number",'required min="0" step=".01" value="0"')+text("其它费用（元）","other_fee","number",'required min="0" step=".01" value="0"')
   +text("最短租期（月）","min_lease_months","number",'required min="1" max="120" value="1"')+text("可看房时间","available_time_note","text","required maxlength=255")
-  +note("房源说明","description","maxlength=5000")+text("房源图片（至少三张）","images","file",'required multiple accept="image/jpeg,image/png,image/webp"');
+  +note("房源说明","description","maxlength=5000")+text(requiredImages ? "房源图片（至少三张）" : "替换房源图片（选填）","images","file",`${requiredImages ? "required " : ""}multiple accept="image/jpeg,image/png,image/webp"`);
 
 export async function listings() {
   const [cert, rows] = await Promise.all([api("/me/landlord-certification"),items("/me/listings")]);
@@ -20,7 +20,8 @@ export async function listings() {
       action(status === 2 ? "重新提交认证" : "提交房东认证","cert",0,true));
   return head("我的房源",certified ? "房东认证已通过。新房源通过运营审核后上架。" : "完成房东认证后即可发布房源。",publish)
     +(certified ? "" : certification)+list(rows,h=>panel(`${e(h.district)} · ${e(h.layout)}`,`<p><strong class="money">${money(h.rent_monthly)}</strong> / 月</p><p class="fine">房源编号 ${e(h.listing_id)}</p>`,
-      badge(h.status === "pending" ? "pending_review" : h.status)+(h.pending_revision && h.status !== "pending" ? badge("待审版本") : "")),"暂无已提交的房源");
+      badge(h.status === "pending" ? "pending_review" : h.status)+(h.pending_revision && h.status !== "pending" ? badge("待审版本") : "")+
+      `<a href="#detail/${Number(h.listing_id)}">查看房源</a>`),"暂无已提交的房源");
 }
 
 export async function audit() {
@@ -79,7 +80,8 @@ export async function reports() {
 }
 
 export async function announcements() {
-  return head("公告管理","发布后可在访客首页查看。",action("发布公告","announce",0,true))+
-    list(await items("/ops/announcements"), a=>panel(e(a.title),`<p class="review-body">${e(a.content)}</p>`,
+  return head("公告管理","公告在设定时段内向入站访客弹出。",action("发布公告","announce",0,true))+
+    list(await items("/ops/announcements"), a=>panel(e(a.title),`<p class="review-body">${e(a.content)}</p>
+      <p>开始时间：${e(dateText(a.starts_at || a.published_at))} · 结束时间：${a.expires_at ? e(dateText(a.expires_at)) : "未设置"}（北京时间）</p>`,
       badge(a.publish_status)+(a.publish_status==="published"?action("撤下公告","withdraw-announcement",a.announcement_id):"")),"暂无平台公告");
 }

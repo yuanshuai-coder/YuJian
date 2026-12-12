@@ -88,21 +88,66 @@ def business_trend(user, db, start, end):
     return ok([by_day.get(day, {"day": day, "receipts": "0.00", "refunds": "0.00"}) for day in days])
 
 
+def daily_overview(user, db, days):
+    role(user, "operator")
+    end = today()
+    start, end, first, stop = report_window(end - timedelta(days=days - 1), end)
+    daily = all_rows(db, """WITH listing_events AS (
+        SELECT biz_id AS listing_id, created_at FROM operation_log
+        WHERE action_type IN ('approve','visibility','initial_publication') AND biz_type='listing'
+          AND created_at>=:first AND created_at<:stop
+          AND JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(after_json),after_json,'{}'),'$.status'))='listed'
+          AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(before_json),before_json,'{}'),'$.status')),'')<>'listed'
+        UNION ALL
+        SELECT i.listing_id, o.created_at FROM operation_log o
+        JOIN rental_bill b ON b.bill_id=o.biz_id JOIN lease_contract c ON c.contract_id=b.contract_id
+        JOIN rental_intent i ON i.intent_id=c.intent_id
+        WHERE o.action_type='checkout_listing_action' AND o.biz_type='bill'
+          AND o.created_at>=:first AND o.created_at<:stop
+          AND JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(o.after_json),o.after_json,'{}'),'$.action'))='relist'
+      ), daily AS (
+        SELECT DATE(created_at + INTERVAL 8 HOUR) AS day,
+          COUNT(DISTINCT listing_id) AS listings, 0 AS appointments, 0 AS contracts, 0 AS amount
+        FROM listing_events GROUP BY day
+        UNION ALL
+        SELECT DATE(created_at + INTERVAL 8 HOUR), 0, COUNT(*), 0, 0 FROM viewing_appointment
+        WHERE created_at>=:first AND created_at<:stop GROUP BY 1
+        UNION ALL
+        SELECT DATE(GREATEST(tenant_confirmed_at,landlord_confirmed_at) + INTERVAL 8 HOUR), 0, 0,
+          COUNT(DISTINCT intent_id), 0 FROM lease_contract
+        WHERE status NOT IN ('draft','pending','void')
+          AND GREATEST(tenant_confirmed_at,landlord_confirmed_at)>=:first
+          AND GREATEST(tenant_confirmed_at,landlord_confirmed_at)<:stop GROUP BY 1
+        UNION ALL
+        SELECT DATE(occurred_at + INTERVAL 8 HOUR), 0, 0, 0, SUM(amount) FROM payment_txn
+        WHERE txn_type='receipt' AND occurred_at>=:first AND occurred_at<:stop GROUP BY 1
+      )
+      SELECT day, SUM(listings) AS listings, SUM(appointments) AS appointments,
+             SUM(contracts) AS contracts, SUM(amount) AS amount FROM daily GROUP BY day""", first=first, stop=stop)
+    by_day = {row["day"]: row for row in daily}
+    rows = []
+    for offset in range(days):
+        day = start + timedelta(days=offset)
+        row = by_day.get(day, {})
+        rows.append({"day": day, "listings": int(row.get("listings", 0)), "appointments": int(row.get("appointments", 0)),
+                     "contracts": int(row.get("contracts", 0)), "amount": f"{row.get('amount', 0):.2f}"})
+    return rows
+
+
 def system_overview(user, db, start, end):
     role(user, "admin")
     result = count_summary(db, start, end)
-    return ok({key: result[key] for key in ("listed_now", "appointments", "contracts", "conversations")}
-              | {"host_metrics_status": "not_configured"})
+    return ok({key: result[key] for key in ("listed_now", "appointments", "contracts", "conversations")})
 
 
-def export(user, db, start, end):
+def export(user, db, start, end, days=None):
     uid = role(user, "operator")
-    row = count_summary(db, start, end)
+    rows = daily_overview(user, db, days) if days else [count_summary(db, start, end)]
     output = io.StringIO()
-    writer = csv.DictWriter(output, fieldnames=list(row))
+    writer = csv.DictWriter(output, fieldnames=list(rows[0]))
     writer.writeheader()
-    writer.writerow(row)
-    audit(db, uid, "export", "business_summary", None, after={"start": start, "end": end})
+    writer.writerows(rows)
+    audit(db, uid, "export", "business_summary", None, after={"start": start, "end": end, "days": days})
     return Response(output.getvalue().encode("utf-8-sig"), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="business-summary.csv"'})
 

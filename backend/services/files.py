@@ -63,6 +63,12 @@ def download(key, user, db, if_none_match="", *, conversation_listing_id=None, c
         elif user and user["role_code"] == "operator":
             allowed = allowed or one(db, """SELECT 1 FROM house_listing
                 WHERE JSON_CONTAINS(pending_revision,JSON_QUOTE(:key),'$.images')""", key=key)
+        if conversation_listing_id is None and not allowed and user:
+            allowed = one(db, """SELECT 1 FROM listing_media m JOIN house_listing h USING(listing_id)
+                JOIN landlord_profile l USING(landlord_id)
+                WHERE m.object_url=:key AND h.status='offline' AND h.approved_revision IS NOT NULL
+                AND (l.user_id=:uid OR :can_view)""", key=key, uid=uid,
+                can_view=user["role_code"] in {"tenant", "operator", "admin"})
     if purpose == "certification" and user and user["role_code"] == "operator":
         allowed = one(db, """SELECT 1 FROM (
             SELECT cert_material_refs FROM landlord_profile

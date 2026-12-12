@@ -6,16 +6,20 @@ import { defaultAvatar, mountPersonal, personal } from "./features/personal.js";
 import { createActions } from "./features/actions.js";
 import { home, homeFilters, homeIntro, homeLocation, applyHomeFilters, mountHomeFilters, detail, favorites, observeListingCovers } from "./features/catalog.js";
 import { mountHomeHero } from "./features/home-hero.js";
+import { showEntryAnnouncements } from "./features/announcements.js";
 import { mountSearchAgent, searchAgent } from "./features/search-agent.js";
 import { chat, mountChat } from "./features/chat-room.js";
 import { appointments, bills, messages, rentals } from "./features/rentals.js";
 import { announcements, audit, listings, reports, reviewHistory, support } from "./features/operations.js";
 import { adminOverview, mountWorkbenchRange, operatorOverview, payments } from "./features/workbench.js";
+import { mountDailyBars } from "./features/operations-trends.js";
+import { mountHostMonitor } from "./features/host-monitor.js";
 
 let renderNonce = 0;
 let unmountHome;
 let unobserveCovers;
 let unmountChat;
+let unmountHostMonitor;
 let lastHomeHash = "#home";
 const loginMode = register => showLogin(register, render);
 const pages = { home, searchAgent, chat, detail, favorites, appointments, bills, messages, rentals, audit, listings, personal,
@@ -50,9 +54,14 @@ async function updateNotificationBadge() {
   try {
     const {unread} = await api("/me/notifications/unread");
     if (request !== unreadRequest || session !== getSession()) return;
-    count.hidden = !(unread > 0);
-    count.textContent = count.hidden ? "" : unread > 99 ? "99+" : String(unread);
-    count.setAttribute("aria-label", `${unread} 条未读通知`);
+    for (const badge of [count, $("#room-platform-notification-count")].filter(Boolean)) {
+      badge.hidden = !(unread > 0);
+      badge.textContent = badge.hidden ? "" : unread > 99 ? "99+" : String(unread);
+      badge.setAttribute("aria-label", `${unread} 条未读通知`);
+    }
+    $(".profile-notification-dot").hidden = !(unread > 0);
+    if (unread > 0) profileAvatar.setAttribute("aria-description", `${unread} 条未读通知`);
+    else profileAvatar.removeAttribute("aria-description");
   } catch {}
 }
 
@@ -158,6 +167,8 @@ async function render(moveFocus = false) {
   shell(name);
   unmountChat?.();
   unmountChat = undefined;
+  unmountHostMonitor?.();
+  unmountHostMonitor = undefined;
   if (name === "home") return renderHome(new URLSearchParams(query), version, moveFocus === true && Boolean(unmountHome));
   unobserveCovers?.();
   unobserveCovers = undefined;
@@ -167,6 +178,7 @@ async function render(moveFocus = false) {
   $("#main").innerHTML = '<p role="status">正在加载…</p>';
   try {
     const content = await (name === "detail" ? detail(Number(rawId), lastHomeHash) :
+      name === "operations" ? operatorOverview(new URLSearchParams(query)) :
       name === "messages" ? messages(new URLSearchParams(query).get("conversation")) : pages[name](Number(rawId)));
     if (version !== renderNonce) return;
     $("#main").innerHTML=content;
@@ -176,13 +188,18 @@ async function render(moveFocus = false) {
       if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
     }
     if (name === "searchAgent") mountSearchAgent($("#agent-search"));
-    if (name === "chat") unmountChat = mountChat($("#chat-room"), new URLSearchParams(query));
+    if (name === "chat") {
+      unmountChat = mountChat($("#chat-room"), new URLSearchParams(query));
+      updateNotificationBadge();
+    }
     if (name === "personal") mountPersonal($("#personal-page"), render);
     if (name === "messages" && !query && profileNavigation[role()]) {
       const ids = [...document.querySelectorAll("[data-unread-notification]")].map(item => Number(item.dataset.unreadNotification));
       if (ids.length) send("/me/notifications/read", {ids}).then(updateNotificationBadge).catch(() => {});
     }
-    if (name === "adminOverview" || name === "operations") mountWorkbenchRange($("#main"), render);
+    if (name === "adminOverview") mountWorkbenchRange($("#main"), render);
+    if (name === "operations") mountDailyBars($(".business-trend"));
+    if (name === "adminOverview") unmountHostMonitor = mountHostMonitor($("#host-monitor"));
   } catch (error) {
     if (version !== renderNonce) return;
     shell(name);
@@ -212,6 +229,7 @@ profilePhoto.addEventListener("error", () => {
   if (profilePhoto.getAttribute("src") !== fallback) profilePhoto.src = fallback;
 });
 setInterval(updateNotificationBadge, 15000);
+document.addEventListener("visibilitychange", updateNotificationBadge);
 profileMenu.addEventListener("click", event => {
   if (!event.target.closest("a")) return;
   setProfileMenu(false);
@@ -249,3 +267,4 @@ await restoreSession();
 account.disabled = false;
 window.addEventListener("hashchange", () => render(true));
 render();
+showEntryAnnouncements();

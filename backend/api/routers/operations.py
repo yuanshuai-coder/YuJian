@@ -2,9 +2,10 @@ from fastapi import APIRouter
 from datetime import date
 from typing import Literal
 from backend.api.dependencies import DB, User, Page, Size
+from backend.core.responses import ok
 from backend.schemas.community import AccountStatus, ConfigChange
 from backend.services import operations as service
-from backend.services import review_history
+from backend.services import host_metrics, review_history
 
 
 router = APIRouter(tags=["互动与运营"])
@@ -46,9 +47,19 @@ def system_overview(user: User, db: DB, start: date | None = None, end: date | N
     return service.system_overview(user, db, start, end)
 
 
+@router.get("/ops/business-summary/daily")
+def daily_overview(user: User, db: DB, days: Literal["7", "30"] = "7"):
+    return ok(service.daily_overview(user, db, int(days)))
+
+
+@router.get("/admin/host-metrics")
+def hardware_usage(user: User):
+    return host_metrics.host_metrics(user)
+
+
 @router.get("/ops/business-summary/export")
-def export(user: User, db: DB, start: date | None = None, end: date | None = None):
-    return service.export(user, db, start, end)
+def export(user: User, db: DB, start: date | None = None, end: date | None = None, days: Literal["7", "30"] | None = None):
+    return service.export(user, db, start, end, int(days) if days else None)
 
 
 @router.get("/ops/payment-transactions")

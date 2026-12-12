@@ -7,7 +7,7 @@ from backend.infrastructure.database import all_rows, one, page, run
 from backend.infrastructure.storage import asset_refs
 from backend.repositories import search as search_repository
 from backend.repositories.audit import audit
-from backend.repositories.listings import landlord, listing_columns, listing_conditions, listing_row, public_listing
+from backend.repositories.listings import can_read_listing, landlord, listing_columns, listing_conditions, listing_row, public_listing
 from backend.repositories.messages import notice
 from backend.schemas.listings import Listing
 
@@ -46,14 +46,17 @@ def compare(db, ids):
 def detail(listing_id, user, db):
     row = listing_row(db, listing_id)
     owner = user and row["owner_user_id"] == user["user_id"]
-    require(row["status"] == "listed" or owner, 404, "房源未公开")
+    require(can_read_listing(row, user), 404, "房源未公开")
     out = public_listing(row)
-    if user:
+    if user and (row["status"] == "listed" or owner):
         out["address_detail"] = row["address_detail"]
     if owner:
         out["revision_no"] = row["revision_no"]
         out["pending_revision"] = json.loads(row["pending_revision"]) if row["pending_revision"] else None
         out["audit_reason"] = row["audit_reason"]
+        out["can_edit"] = row["status"] != "rented"
+        out["can_relist"] = (row["status"] == "offline" and row["approved_revision"] is not None
+                             and not row["pending_revision"] and not needs_review_after_takedown(db, listing_id))
     out["images"] = ["/api/files/" + img["object_url"] for img in all_rows(
         db, """SELECT object_url FROM listing_media WHERE listing_id=:id AND media_type='image'
                ORDER BY sort_order,media_id""", id=listing_id)]
@@ -85,10 +88,13 @@ def create_listing(body, user, db):
 def edit_listing(listing_id, body, user, db):
     lid = landlord(db, user)
     uid = user["user_id"]
-    asset_refs(body.images, "listing", uid)
     row = listing_row(db, listing_id, lock=True)
     require(row["landlord_id"] == lid, 403, "只能修改本人房源")
     require(row["status"] != "rented", 409, "出租中的房源不可编辑")
+    require(len(set(body.images)) == len(body.images), 422, "附件重复")
+    existing = {item["object_url"] for item in all_rows(db, """SELECT object_url FROM listing_media
+                WHERE listing_id=:id AND media_type='image'""", id=listing_id)}
+    asset_refs([key for key in body.images if key not in existing], "listing", uid)
     return submit_revision(db, listing_id, uid, row["revision_no"] + 1, body.model_dump(mode="json"))
 
 
@@ -133,12 +139,34 @@ def decide_listing(listing_id, body, user, db):
     return ok({"status": status})
 
 
+def needs_review_after_takedown(db, listing_id):
+    decision = one(db, """SELECT audit_action FROM listing_audit WHERE listing_id=:id
+                   AND audit_action IN ('approve','offline') ORDER BY audit_id DESC LIMIT 1""", id=listing_id)
+    return bool(decision and decision["audit_action"] == "offline")
+
+
 def visibility(listing_id, body, user, db):
     row = listing_row(db, listing_id, lock=True)
     uid = role(user, "landlord")
     require(row["owner_user_id"] == uid, 403, "只能操作本人房源")
     require(row["status"] != "rented" and (body.status == "offline" or
             (row["approved_revision"] is not None and not row["pending_revision"])), 409, "当前房源不能切换")
+    if body.status == "listed" and row["status"] == "offline":
+        require(not needs_review_after_takedown(db, listing_id), 409, "平台下架的房源须修改并重新通过审核")
     run(db, "UPDATE house_listing SET status=:status WHERE listing_id=:id", status=body.status, id=listing_id)
     audit(db, uid, "visibility", "listing", listing_id, {"status": row["status"]}, {"status": body.status})
     return ok({"status": body.status})
+
+
+def takedown(listing_id, body, user, db):
+    uid = role(user, "operator", "admin")
+    row = listing_row(db, listing_id, lock=True)
+    require(row["status"] == "listed", 409, "只能下架当前在架的房源")
+    run(db, "UPDATE house_listing SET status='offline',audit_reason=:reason WHERE listing_id=:id",
+        id=listing_id, reason=body.reason)
+    run(db, """INSERT INTO listing_audit(listing_id,auditor_id,audit_action,reason)
+               VALUES (:id,:uid,'offline',:reason)""", id=listing_id, uid=uid, reason=body.reason)
+    audit(db, uid, "takedown", "listing", listing_id, {"status": "listed"},
+          {"status": "offline", "reason": body.reason})
+    notice(db, row["owner_user_id"], "listing", listing_id, f"房源已被平台下架。原因：{body.reason}")
+    return ok({"status": "offline"})

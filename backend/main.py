@@ -7,8 +7,9 @@ from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException
 
 from .api.router import router
+from .services.host_metrics import lifespan
 
-app = FastAPI(title="寓见房屋租赁 API", version="0.1.0")
+app = FastAPI(title="寓见房屋租赁 API", version="0.1.0", lifespan=lifespan)
 app.include_router(router)
 
 

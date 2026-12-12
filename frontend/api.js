@@ -12,7 +12,7 @@ export async function api(path, options = {}) {
     method: options.method || "GET", headers,
     credentials: "same-origin",
     body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined,
-    cache: "no-store",
+    cache: "no-store", signal: options.signal,
   });
   let reply;
   try { reply = await response.json(); } catch { throw new Error("接口暂不可用，请稍后再试。"); }

@@ -25,6 +25,25 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+test("入站公告可手动关闭，新入站时 3 秒自动关闭", async ({ page }) => {
+  await page.clock.install();
+  await page.route("**/api/announcements?*", route => route.fulfill({
+    json: { data: { items: [{ title: "维护通知", content: "系统今晚维护" }], total: 1 } },
+  }));
+  await page.goto("/#detail/7");
+  const popup = page.getByRole("complementary", { name: "平台公告" });
+  await expect(popup).toContainText("维护通知");
+  await popup.getByRole("button", { name: "关闭平台公告" }).click();
+  await expect(popup).toBeHidden();
+  await page.goto("/");
+  await page.reload();
+  await expect(popup).toContainText("系统今晚维护");
+  await page.clock.fastForward(3000);
+  await expect(popup).toBeHidden();
+  await expect(page.getByRole("heading", { name: "在架房源" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "平台公告" })).toHaveCount(0);
+});
+
 test("页码跳转成功并保留筛选及浏览器历史", async ({ page }) => {
   await page.goto("/");
   const pagination = page.getByRole("navigation", { name: "房源分页" });

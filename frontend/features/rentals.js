@@ -43,10 +43,14 @@ export async function messages(conversation) {
   if (conversation) filters.set("conversation_id", conversation);
   else filters.set("include_rental", "false");
   const back = conversation ? `<a href="${e(`#chat?${new URLSearchParams({conversation})}`)}">返回对话</a>` : "";
-  return head(conversation ? "本会话的看房请求" : "消息中心", "查看预约请求和业务进度。", back)+list(await items(`/me/messages?${filters}`),m=>panel(
-    Object.hasOwn(messageTitles, m.type) ? messageTitles[m.type] : "站内消息",`<p class="review-body"
+  return head(conversation ? "本会话的看房请求" : "消息中心", conversation ? "查看预约请求和进度。" : "查看房源审核、下架及其他平台通知。", back)+list(await items(`/me/messages?${filters}`),m=>{
+    const takedown = m.sender_type === "system" && m.related_type === "listing" &&
+      /^(房源已被平台下架|房源因举报处理下架)/.test(m.content);
+    return panel(takedown ? "房源下架通知" : Object.hasOwn(messageTitles, m.type) ? messageTitles[m.type] : "站内消息",`<p class="review-body"
       ${!conversation && !m.read_at ? `data-unread-notification="${Number(m.message_id)}"` : ""}>${e(m.content)}</p>
+      ${takedown && Number(m.related_id) > 0 ? `<p><a href="#detail/${Number(m.related_id)}">查看房源 #${Number(m.related_id)}</a></p>` : ""}
       ${m.start_time && m.end_time ? `<p class="fine">${e(dateText(m.start_time))} 至 ${e(dateText(m.end_time))}</p>` : ""}
       <small class="fine">${dateText(m.sent_at)}</small>`,
-    role()==="landlord"&&["viewing_request","reschedule"].includes(m.type)?action("接受看房","accept-view",m.message_id,true)+action("拒绝","reject-view",m.message_id):""),"暂无站内消息");
+    role()==="landlord"&&["viewing_request","reschedule"].includes(m.type)?action("接受看房","accept-view",m.message_id,true)+action("拒绝","reject-view",m.message_id):"");
+  },"暂无站内消息");
 }

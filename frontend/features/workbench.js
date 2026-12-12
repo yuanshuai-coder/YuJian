@@ -1,6 +1,8 @@
 import { api } from "../api.js";
 import { $, escape as e, money, panel } from "../ui.js";
-import { badge, dateText, head, nowDate } from "../view-state.js";
+import { dateText, head, nowDate } from "../view-state.js";
+import { hostMonitor } from "./host-monitor.js";
+import { dailyBars } from "./operations-trends.js";
 
 const businessMetrics = [["当前在架房源", "listed_now"], ["正式预约", "appointments"],
   ["双方确认合同", "contracts"], ["业务对话", "conversations"]];
@@ -32,37 +34,24 @@ export function mountWorkbenchRange(root, render) {
   form.oninput = () => form.elements.end.setCustomValidity("");
 }
 
-function metrics(data, amounts = []) {
+function metrics(data) {
   return `<div class="grid workbench-metrics">${businessMetrics.map(([label,key]) =>
-    panel(label, `<p class="money">${Number(data[key])}</p>`)).join("")}${amounts.map(([label,key]) =>
-    panel(label, `<p class="money">${money(data[key])}</p>`)).join("")}</div>`;
+    panel(label, `<p class="money">${Number(data[key])}</p>`)).join("")}</div>`;
 }
 
-function trend(rows) {
-  const maximum = Math.max(1, ...rows.flatMap(row => [Number(row.receipts), Number(row.refunds)]));
-  return panel("每日收退款", rows.length ? `<div class="workbench-scroll"><table class="workbench-table">
-    <thead><tr><th scope="col">日期</th><th scope="col">收款</th><th scope="col">退款</th></tr></thead>
-    <tbody>${rows.map(row => `<tr><th scope="row">${e(row.day)}</th>${["receipts","refunds"].map(key =>
-      `<td><meter aria-label="${key === "receipts" ? "收款" : "退款"}" min="0" max="${maximum}" value="${Number(row[key])}"></meter>${money(row[key])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`
-    : '<p class="muted">所选日期内暂无收退款记录。</p>');
-}
-
-export async function operatorOverview() {
-  const {query, form} = dateRange("operations");
-  const [data, daily] = await Promise.all([api(`/ops/business-summary?${query}`), api(`/ops/business-summary/trend?${query}`)]);
-  return head("运营工作台", "查看房源、预约、合同与账单登记情况。", `<a href="/api/ops/business-summary/export?${e(query)}" download>导出数据</a>`)
-    +form+metrics(data,[["已登记收款","receipts"],["已登记退款","refunds"]])+trend(daily);
+export async function operatorOverview(query) {
+  const days = query.get("days") === "30" ? 30 : 7;
+  const rows = await api(`/ops/business-summary/daily?days=${days}`);
+  const controls = `<nav class="trend-period" aria-label="统计周期">${[7, 30].map(period =>
+    `<a href="#operations?days=${period}"${period === days ? ' aria-current="page"' : ""}>近 ${period} 天</a>`).join("")}</nav>`;
+  return head("运营工作台", "", `${controls}<a href="/api/ops/business-summary/export?days=${days}" download>导出数据</a>`)
+    +dailyBars(rows);
 }
 
 export async function adminOverview() {
   const {query, form} = dateRange("adminOverview");
-  const [data, health] = await Promise.all([api(`/admin/system-overview?${query}`), api("/health").catch(() => null)]);
-  const state = value => value === "up" ? "healthy" : value ? "unhealthy" : "unavailable";
-  const dependencies = [["业务数据库", state(health?.mysql)], ["缓存服务", state(health?.redis)],
-    ["主机资源监控", data.host_metrics_status === "not_configured" ? "未启用" : "已启用"]];
-  return head("系统总览", "查看系统运行状态和业务指标。")+
-    panel("系统状态", `<dl class="system-status">${dependencies.map(([name, status]) =>
-      `<div><dt>${name}</dt><dd>${badge(status)}</dd></div>`).join("")}</dl>`)+form+metrics(data);
+  const data = await api(`/admin/system-overview?${query}`);
+  return head("系统总览", "查看主机资源和业务指标。")+hostMonitor()+form+metrics(data);
 }
 
 export async function payments(pageNumber) {

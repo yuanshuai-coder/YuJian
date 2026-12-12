@@ -81,8 +81,7 @@ test("四种身份通过真实接口访问业务页面并完成租赁流程", as
   await login(ops, staff);
   await login(adminPage, admin);
   await expect(adminPage.getByRole("heading", { name:"系统总览", exact:true })).toBeVisible();
-  await expect(adminPage.getByText("业务数据库")).toBeVisible();
-  await expect(adminPage.locator(".system-status .badge").filter({hasText:"正常"})).toHaveCount(2);
+  await expect(adminPage.getByRole("heading", { name: "主机资源监控" })).toBeVisible();
   expect(await adminPage.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
   await nav(owner,"我的房源");

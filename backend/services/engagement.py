@@ -2,7 +2,7 @@ from backend.core.security import role, tenant_id
 from backend.core.responses import require, ok
 from backend.infrastructure.database import one, page, run
 from backend.repositories.audit import audit
-from backend.repositories.listings import listing_row
+from backend.repositories.listings import can_read_listing, listing_row
 from backend.repositories.messages import notice
 from backend.services.contracts import contract
 from backend.repositories.listings import public_listing
@@ -32,8 +32,8 @@ def remove_favorite(listing_id, user, db):
     return ok()
 
 
-def reviews(listing_id, db, page_no, page_size):
-    require(listing_row(db, listing_id)["status"] == "listed", 404, "房源未公开")
+def reviews(listing_id, db, page_no, page_size, *, user=None):
+    require(can_read_listing(listing_row(db, listing_id), user), 404, "房源未公开")
     return ok(page(db, """SELECT review_id,rating,content,published_at,landlord_reply,replied_at
                    FROM listing_review WHERE listing_id=:id AND visibility='published' ORDER BY review_id DESC""",
                    id=listing_id, page=page_no, page_size=page_size))

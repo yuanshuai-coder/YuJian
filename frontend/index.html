@@ -24,6 +24,7 @@
         <button id="profile-avatar" type="button" aria-label="个人菜单" aria-controls="profile-menu" aria-expanded="false">
           <span class="profile-avatar-icon" aria-hidden="true"></span>
           <img id="profile-photo" alt="" hidden>
+          <span class="profile-notification-dot" aria-hidden="true" hidden></span>
         </button>
         <nav id="profile-menu" aria-label="个人菜单" hidden>
           <div id="profile-links"></div>
@@ -36,6 +37,10 @@
     <main id="main" tabindex="-1"></main>
     <footer><b>寓见 YUJIAN</b><span>让每一次租住，都安心一点。</span></footer>
   </div>
+  <aside id="entry-announcements" class="announcement-popup" aria-labelledby="entry-announcements-title" hidden>
+    <div class="dialog-head"><h2 id="entry-announcements-title">平台公告</h2><button type="button" aria-label="关闭平台公告">×</button></div>
+    <div class="announcement-content" aria-live="polite"></div>
+  </aside>
   <dialog id="dialog"><div class="dialog-head"><h2 id="dialog-title"></h2><button type="button" id="close-dialog" aria-label="关闭">×</button></div><div id="dialog-body"></div></dialog>
   <div class="toast" id="toast" role="status" hidden></div>
 </body>

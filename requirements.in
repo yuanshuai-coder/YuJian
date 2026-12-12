@@ -11,3 +11,4 @@ minio>=7.2,<8
 httpx>=0.28,<1
 langgraph>=1.0,<2
 pytest>=8,<10
+psutil>=7.2.2,<8

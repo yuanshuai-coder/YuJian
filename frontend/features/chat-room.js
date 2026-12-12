@@ -15,6 +15,7 @@ export function chat() {
   return `<div id="chat-room">
     <aside class="room-inbox" aria-label="会话列表">
       <h1>聊一聊</h1>
+      <a class="room-platform-notices" href="#messages">平台通知<span id="room-platform-notification-count" class="room-unread" hidden></span></a>
       <div id="room-threads"><p class="room-empty" role="status">正在加载会话…</p></div>
     </aside>
     <section class="room-thread" aria-label="聊天对话">
@@ -73,13 +74,13 @@ function listingCard(card, thread) {
   const id = Number(card.listing_id);
   const publicListing = thread.listing_status === "listed";
   const landlord = role() === "landlord";
-  const viewable = thread.listing_id && (publicListing || landlord);
+  const viewable = thread.listing_id && (publicListing || landlord || thread.listing_status === "offline");
   return propertyCard("房源卡片", thread.listing?.cover || (viewable ? card.cover : null), `
       <h3>${e(homeLabel(card))}</h3>${propertyFacts(card, "（发送时）")}
       ${publicListing ? "" : '<div class="room-listing-meta">当前不可预约</div>'}
       ${viewable ? `<div class="room-listing-actions">
         <a href="#detail/${id}">查看房源</a>
-        ${landlord ? "" : action("收藏房源", "favorite", id) + action("申请看房", "view", id, true)
+        ${landlord || !publicListing ? "" : action("收藏房源", "favorite", id) + action("申请看房", "view", id, true)
           + action("提交租赁意向", "intent", id)}
       </div>` : ""}
   `);

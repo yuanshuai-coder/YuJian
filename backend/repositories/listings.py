@@ -18,6 +18,13 @@ def listing_row(db, listing_id, *, lock=False):
     return row
 
 
+def can_read_listing(row, user):
+    return row["status"] == "listed" or bool(user and (
+        row["owner_user_id"] == user["user_id"] or (
+            row["status"] == "offline" and row["approved_revision"] is not None
+            and user["role_code"] in {"tenant", "operator", "admin"})))
+
+
 listing_columns = ("district", "address_detail", "layout", "area_sqm", "orientation", "floor_info",
                    "rent_monthly", "deposit_months", "service_fee", "other_fee", "min_lease_months",
                    "allow_pet", "available_time_note", "description")

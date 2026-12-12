@@ -72,6 +72,28 @@ export function createActions(render, loginMode) {
     "approve-listing":(id,button)=>fields("通过房源",'<p>通过后将更新公开版本。</p>',
       ()=>call(`/ops/listings/${id}/decision`,{decision:"approve",revision_no:Number(button.parentElement.dataset.revision)})),
     "reject-listing":(id,button)=>fields("驳回房源",reason,d=>call(`/ops/listings/${id}/decision`,{...d,decision:"reject",revision_no:Number(button.parentElement.dataset.revision)})),
+    "takedown-listing":id=>fields("下架房源",'<p>确认后，房源会从公开列表移除，房东将收到下架原因。</p>'+reason,async d=>{
+      await send(`/ops/listings/${id}/takedown`,d);
+      toast("房源已下架");
+      location.hash = "home";
+    },"确认下架"),
+    "edit-listing":async id=>{
+      const listing = await api(`/listings/${id}`);
+      const saved = listing.pending_revision || listing;
+      const images = listing.pending_revision?.images || (listing.images || []).map(url => url.replace(/^\/api\/files\//, ""));
+      const keepImages = images.length >= 3;
+      const form = fields("修改房源", listingForm(!keepImages), async (d, raw)=>{
+        const files = raw.getAll("images").filter(file=>file.size);
+        if ((files.length || !keepImages) && (files.length < 3 || files.length > 20)) throw new Error("请上传 3 至 20 张图片。");
+        await call(`/me/listings/${id}`, {...d, orientation:saved.orientation, floor_info:saved.floor_info, allow_pet:saved.allow_pet,
+          images:files.length ? await Promise.all(files.map(file=>upload("listing",file))) : images}, "PUT");
+      }, "提交审核");
+      for (const key of ["district","address_detail","layout","area_sqm","rent_monthly","deposit_months","service_fee","other_fee","min_lease_months","available_time_note","description"]) {
+        form.elements.namedItem(key).value = saved[key] ?? "";
+      }
+    },
+    "relist-listing":id=>fields("重新上架", '<p>上架后，租客可再次浏览、预约和联系你。</p>',
+      ()=>call(`/me/listings/${id}/visibility`, {status:"listed"}), "确认上架"),
     ticket:()=>fields("新建客服工单",text("主题","subject","text","required")+note("需要协助的事项","content","required"),d=>call("/me/support-tickets",d)),
     "reply-ticket":id=>fields("回复客服工单",note("回复内容","content","required"),d=>call(`/ops/support-tickets/${id}/reply`,d)),
     contact:id=>{ location.hash = `chat?listing=${id}`; },
@@ -80,8 +102,12 @@ export function createActions(render, loginMode) {
     "handle-report":id=>fields("处理举报",pick("处理结果","status",[["resolved","成立"],["rejected","不成立"]])
       +pick("房源处理","offline",[["0","保留原状态"],["1","下架"]])+note("处理结论","content","required"),
       d=>call(`/ops/reports/${id}/decision`,{...d,offline:d.offline==="1"})),
-    announce:()=>fields("发布公告",text("标题","title","text","required maxlength=120")+note("公告内容","content","required"),
-      d=>call("/ops/announcements",{...d,publish:true})),
+    announce:()=>fields("发布公告",text("标题","title","text","required maxlength=120")+note("公告内容","content","required")
+      +text("开始时间（北京时间）","starts_at","datetime-local","required")
+      +text("结束时间（北京时间）","expires_at","datetime-local","required"), d=>{
+        if (d.starts_at >= d.expires_at) throw new Error("公告结束时间必须晚于开始时间。");
+        return call("/ops/announcements",{...d,starts_at:`${d.starts_at}:00+08:00`,expires_at:`${d.expires_at}:00+08:00`,publish:true});
+      },"发布公告"),
     "withdraw-announcement":id=>fields("撤下公告",'<p>撤下后访客无法继续查看这条公告。</p>',()=>call(`/ops/announcements/${id}/withdraw`)),
   };
 }

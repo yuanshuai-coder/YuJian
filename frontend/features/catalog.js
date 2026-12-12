@@ -143,7 +143,7 @@ export async function home(page, filters) {
     query.set("page", number);
     return api(`/listings?${query}`);
   };
-  let [result, announcements] = await Promise.all([load(page), items("/announcements?page_size=3")]);
+  let result = await load(page);
   const totalPages = Math.min(100000, Math.ceil(result.total / pageSize));
   const actualPage = Math.min(page, Math.max(1, totalPages));
   if (actualPage !== page && totalPages) result = await load(actualPage);
@@ -155,16 +155,22 @@ export async function home(page, filters) {
     ${result.items.length ? `<div class="grid home-grid">${result.items.map(houseCard).join("")}</div>` : filters.size
       ? empty("暂无符合条件的房源", "调整筛选条件后再试。")
       : empty("暂无在架房源", "有房源上架后会显示在这里。")}
-    ${pagination(actualPage, totalPages, filters)}
-    ${announcements.length ? `<section class="home-announcements" aria-label="平台公告"><h2>平台公告</h2>${announcements.map(a => `<article><h3>${e(a.title)}</h3><p class="review-body">${e(a.content)}</p></article>`).join("")}</section>` : ""}` };
+    ${pagination(actualPage, totalPages, filters)}` };
 }
 
 export async function detail(id, backTo = "#home") {
   const [h, reviews] = await Promise.all([api(`/listings/${id}`),items(`/listings/${id}/reviews`)]);
   const keys = [["月租","rent_monthly"],["押金","deposit_amount"],["服务费","service_fee"],["其它费用","other_fee"]];
-  const actions = role()==="tenant" ? action("申请看房","view",id,true)+action("提交租赁意向","intent",id)+action("收藏","favorite",id)+action("联系房东","contact",id)+action("举报","report",id)
-    : role()==="guest" ? action("登录后预约","login",id,true) : "";
-  return `${head(`${e(h.district)} · ${e(h.layout)}`,"房源详情",`<a href="${e(backTo)}">返回房源</a>`)}
+  const listed = h.status === "listed";
+  let actions = "";
+  if (h.can_edit) actions = action("修改房源","edit-listing",id,true) + (h.can_relist ? action("重新上架","relist-listing",id) : "");
+  else if (listed && role() === "tenant") actions = action("申请看房","view",id,true)+action("提交租赁意向","intent",id)+action("收藏","favorite",id)+action("联系房东","contact",id)+action("举报","report",id);
+  else if (listed && role() === "guest") actions = action("登录后预约","login",id,true);
+  else if (listed && ["operator","admin"].includes(role())) actions = action("下架房源","takedown-listing",id);
+  const offline = h.status !== "offline" ? "" : `<p class="notice">房源已下架。${h.can_edit
+    ? (h.pending_revision ? "修改已提交，等待审核。" : h.can_relist ? "房源已具备重新上架条件。" : "修改并通过审核后可重新上架。")
+    : "当前不可预约或联系房东。"}${h.audit_reason ? ` 原因：${e(h.audit_reason)}` : ""}</p>`;
+  return `${head(`${e(h.district)} · ${e(h.layout)}`,"房源详情",`<a href="${e(backTo)}">返回房源</a>`)}${offline}
     <section class="listing-detail">${listingPhoto(h.images?.[0])}
     <div class="panel"><h2>租金与费用</h2><ul class="money-grid">${keys.map(([title,k])=>`<li><small>${title}</small><br><strong class="money">${money(h[k])}</strong></li>`).join("")}</ul>
     <p class="muted">${e(h.area_sqm)} m² · 最短租期 ${e(h.min_lease_months)} 个月</p>
@@ -176,6 +182,6 @@ export async function detail(id, backTo = "#home") {
 export async function favorites() {
   const rows = await items("/me/favorites");
   return head("我的收藏", "在这里找回你收藏的房源。") + (rows.length
-    ? `<div class="grid">${rows.map(h => h.status === "listed" ? houseCard(h) : panel(`房源编号 ${e(h.listing_id)}`, "<p class=\"muted\">该房源已下架。</p>")).join("")}</div>`
+    ? `<div class="grid">${rows.map(h => h.status === "listed" ? houseCard(h) : panel(`房源编号 ${e(h.listing_id)}`, "<p class=\"muted\">该房源当前不可预约。</p>", h.status === "offline" ? `<a href="#detail/${Number(h.listing_id)}">查看房源</a>` : "")).join("")}</div>`
     : empty("还没有收藏房源", "浏览房源时可在详情页添加收藏。"));
 }

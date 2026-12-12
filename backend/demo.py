@@ -9,6 +9,7 @@ from .core.clock import add_months, today
 from .core.security import hasher
 from .infrastructure.database import engine, one, run
 from .infrastructure.storage import bucket, ensure_bucket
+from .repositories.audit import audit
 
 
 TENANT_PHONE = "19000000101"
@@ -40,6 +41,7 @@ def seed(password):
                           available_time_note,description,status,approved_revision)
                          VALUES (:owner,'虚构城区','演示路 100 号','一室一厅',55,1500,1,0,0,2,
                           '周六日 10:00–18:00','教学演示房源，图片为占位示例','listed',0)""", owner=owner_id).lastrowid
+        audit(db, owner, "initial_publication", "listing", lid, after={"status": "listed", "source": "demo"})
         client = ensure_bucket()
         for index in range(3):
             key = f"listing/{owner}/{lid:016x}{index:016x}.png"

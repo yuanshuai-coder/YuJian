@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from backend.api.dependencies import DB, User, Page, Size
+from backend.api.dependencies import DB, User, Visitor, Page, Size
 from backend.schemas.community import Report, ReportResult, Review, Text
 from backend.services import engagement as service
 
@@ -23,8 +23,8 @@ def remove_favorite(listing_id: int, user: User, db: DB):
 
 
 @router.get("/listings/{listing_id}/reviews")
-def reviews(listing_id: int, db: DB, page_no: Page = 1, page_size: Size = 20):
-    return service.reviews(listing_id, db, page_no, page_size)
+def reviews(listing_id: int, user: Visitor, db: DB, page_no: Page = 1, page_size: Size = 20):
+    return service.reviews(listing_id, db, page_no, page_size, user=user)
 
 
 @router.post("/contracts/{contract_id}/review")

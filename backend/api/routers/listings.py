@@ -2,7 +2,7 @@ from fastapi import APIRouter, Query
 from typing import Annotated
 from backend.api.dependencies import DB, User, Visitor, Page, Size
 from backend.schemas.common import Money
-from backend.schemas.listings import Listing, ListingDecision, SearchContext, Visibility
+from backend.schemas.listings import Listing, ListingDecision, ListingTakedown, SearchContext, Visibility
 from backend.services import listings as service
 from backend.services import search as search_service
 
@@ -76,3 +76,8 @@ def decide_listing(listing_id: int, body: ListingDecision, user: User, db: DB):
 @router.post("/me/listings/{listing_id}/visibility")
 def visibility(listing_id: int, body: Visibility, user: User, db: DB):
     return service.visibility(listing_id, body, user, db)
+
+
+@router.post("/ops/listings/{listing_id}/takedown")
+def takedown(listing_id: int, body: ListingTakedown, user: User, db: DB):
+    return service.takedown(listing_id, body, user, db)

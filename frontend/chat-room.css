@@ -14,8 +14,9 @@ body[data-page="chat"] main { display: flex; min-height: 0; padding-bottom: var(
 }
 #chat-room [hidden] { display: none; }
 .room-inbox, .room-thread { min-width: 0; min-height: 0; }
-.room-inbox { display: grid; grid-template-rows: auto minmax(0, 1fr); border-right: 1px solid var(--line); }
+.room-inbox { display: grid; grid-template-rows: auto auto minmax(0, 1fr); border-right: 1px solid var(--line); }
 .room-inbox h1 { margin: 0; padding: 1rem 1.15rem; font-size: 1.35rem; border-bottom: 1px solid var(--line); }
+.room-platform-notices { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin: .45rem .45rem 0; padding: .65rem .7rem; border-radius: 9px; background: var(--sage); color: var(--ink); text-decoration: none; }
 #room-threads { overflow: auto; overscroll-behavior: contain; padding: .45rem; }
 .room-person {
   display: grid;
