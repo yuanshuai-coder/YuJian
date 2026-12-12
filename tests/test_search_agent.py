@@ -4,7 +4,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.agents import model, search, workflow
+from backend.agents import inventory, model, search, workflow
 from backend.agents.prices import explicit_price, price_patch
 from backend.services.search import search_history
 from backend.main import app
@@ -280,6 +280,87 @@ def test_option_lookup_for_another_field_keeps_draft_and_question(monkeypatch):
     assert "全站在架房源的户型包括一室一厅" in state["result"]["reply"]
     assert (state["filters"], state["draft"], state["question"], state["resume_search"]) == (
         filters, draft, question, True)
+
+
+def test_explicit_district_count_uses_current_filters_without_changing_draft(monkeypatch):
+    active = {"budget_min": "1200.00", "budget": "1500.00"}
+    draft = {"budget": "2000.00"}
+    pending = {"field": "confirm", "id": "pending", "text": "请确认"}
+    monkeypatch.setattr(workflow.repository, "options", lambda **_: {"district": ["中山区", "西岗区"]})
+    monkeypatch.setattr(model, "complete_json", lambda *a, **kw: pytest.fail("明确的库存计数无需模型猜测"))
+    monkeypatch.setattr(workflow.repository, "find", lambda *a, **kw: pytest.fail("计数不进入推荐"))
+
+    def count(conditions):
+        assert conditions.district == "中山区"
+        assert conditions.budget_min == Decimal("1200") and conditions.budget == Decimal("1500")
+        return {"total": 4, "listing_id": None}
+
+    monkeypatch.setattr(workflow.repository, "count_matches", count)
+    state = workflow.graph.invoke({"request": SearchRequest(action="message", message="那我想要中山区的房子，你能告诉我有多少可以选择吗"),
+                                   "filters": active, "draft": draft, "question": pending, "resume_search": True})
+    assert state["result"]["status"] == "count"
+    assert state["result"]["availability_count"]["total"] == 4
+    assert "中山区" in state["result"]["reply"] and "1200–1500" in state["result"]["reply"]
+    assert (state["filters"], state["draft"], state["question"], state["resume_search"]) == (active, draft, pending, True)
+
+
+def test_complex_count_uses_both_model_checks_and_can_return_zero(monkeypatch):
+    calls = []
+    monkeypatch.setattr(model, "configured", lambda: False)
+
+    def complete(prompt, data, **kwargs):
+        calls.append(prompt)
+        return {"intent": "count", "filters": {"district": "中山区", "allow_pet": True}} if prompt == workflow.PLAN_PROMPT else {"accepted": True}
+
+    def count(conditions):
+        assert conditions.district == "中山区" and conditions.allow_pet is True
+        return {"total": 0, "listing_id": None}
+
+    monkeypatch.setattr(model, "complete_json", complete)
+    monkeypatch.setattr(workflow.repository, "count_matches", count)
+    state = workflow.graph.invoke({"request": SearchRequest(action="message", message="我带猫去中山区住，能查一下还有几套可以租吗？")})
+    assert state["result"]["availability_count"]["total"] == 0
+    assert "可养宠物" in state["result"]["reply"]
+    assert calls == [workflow.PLAN_PROMPT, workflow.REVIEW_PROMPT]
+
+
+@pytest.mark.parametrize("message", ["给我这一套的信息", "给我这一条套的房源信息"])
+def test_unique_count_followup_uses_exact_public_listing_and_handles_takedown(monkeypatch, message):
+    filters = {"district": "开发区", "layout": "1室1厅", "allow_pet": True}
+    monkeypatch.setattr(model, "configured", lambda: False)
+    monkeypatch.setattr(model, "complete_json", lambda prompt, *a, **kw:
+                        {"intent": "count", "filters": filters} if prompt == workflow.PLAN_PROMPT else {"accepted": True})
+    monkeypatch.setattr(workflow.repository, "count_matches", lambda _: {"total": 1, "listing_id": 32})
+    counted = workflow.graph.invoke({"request": SearchRequest(action="message", message="请问有多少套开发区一室一厅能养宠物的房子")})
+    assert counted["inventory_reference"]["listing_id"] == 32
+    monkeypatch.setattr(model, "complete_json", lambda *a, **kw: pytest.fail("明确指代无需再次分类"))
+    home = {"listing_id": 32, "district": "开发区", "layout": "1室1厅", "deposit_amount": "1500.00", "service_fee": "0.00"}
+    visible = [True]
+
+    def matches(ids, conditions):
+        assert ids == [32] and conditions.model_dump(exclude_none=True) == filters
+        return [(1, home) if visible[0] else None]
+
+    monkeypatch.setattr(workflow.repository, "public_matches", matches)
+    followup = {"request": SearchRequest(action="message", message=message), "inventory_reference": counted["inventory_reference"],
+                "ranked_ids": [111], "filters": {"budget": "2100"}}
+    answer = workflow.graph.invoke(followup)
+    assert answer["result"]["listing_info"] == home
+    assert answer["filters"] == followup["filters"]
+    visible[0] = False
+    removed = workflow.graph.invoke(followup)
+    assert "已下架或条件有变化" in removed["result"]["reply"]
+    assert "listing_info" not in removed["result"]
+
+
+def test_legacy_count_can_recover_scope_after_unrecognized_followups(monkeypatch):
+    history = [{"blocks": [{"type": "text", "text": "按开发区、1室1厅、可养宠物查询，目前有 1 套符合条件的在架房源。"}]},
+               {"blocks": [{"type": "text", "text": "这次没能确认你的意思。"}]}]
+    scope = inventory.prior_count(history)
+    monkeypatch.setattr(workflow.repository, "options", lambda **_: {"district": ["开发区"], "layout": ["1室1厅"]})
+    assert inventory.recover_filters(scope).model_dump(exclude_none=True) == {
+        "district": "开发区", "layout": "1室1厅", "allow_pet": True,
+    }
 
 
 @pytest.mark.parametrize(("message", "expected"), [

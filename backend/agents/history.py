@@ -12,6 +12,8 @@ def turn(result, user_text=""):
         blocks.append({"type": "recommendations", "items": result["recommendations"]})
     if result.get("comparison"):
         blocks.append({"type": "comparison", "items": result["comparison"]})
+    if result.get("listing_info"):
+        blocks.append({"type": "listing_info", "item": result["listing_info"]})
     if result.get("listing_action"):
         action = result["listing_action"]
         blocks.append({"type": "listing_link", "listing_id": action["id"], "label": "查看房源"})

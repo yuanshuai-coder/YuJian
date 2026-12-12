@@ -3,7 +3,7 @@ import json
 from redis.exceptions import RedisError
 
 from backend.infrastructure.cache import redis_client
-from backend.infrastructure.database import all_rows, engine, page
+from backend.infrastructure.database import all_rows, engine, one, page
 from backend.repositories.listings import PUBLIC_LISTINGS, listing_conditions, public_listing
 
 
@@ -34,6 +34,13 @@ def matching_options(field, filters):
         rows = all_rows(db, f"""SELECT DISTINCT {column} AS value FROM house_listing
             WHERE {listing_conditions} ORDER BY value""", **params)
     return [row["value"] for row in rows]
+
+
+def count_matches(filters):
+    with engine().connect() as db:
+        return one(db, f"""SELECT COUNT(*) AS total,
+                   CASE WHEN COUNT(*)=1 THEN MIN(listing_id) END AS listing_id
+                   FROM house_listing WHERE {listing_conditions}""", **filters.model_dump())
 
 
 def summary(row):

@@ -1,5 +1,25 @@
 import { expect, test } from "@playwright/test";
 
+test("数量查询后追问这一套会显示房源卡片，刷新后仍可查看", async ({ page }) => {
+  const home = { listing_id: 81, district: "开发区", layout: "1室1厅", rent_monthly: "1400.00", allow_pet: true };
+  let context = { session_id: "session", filters: {}, status: "count", reply: "目前有 1 套符合条件的在架房源。" };
+  await page.route("**/api/auth/session", route => route.fulfill({ json: { data: { role: "tenant" } } }));
+  await page.route("**/api/me/search-context", route => route.fulfill({ json: { data: context } }));
+  await page.route("**/api/agent/search/options", route => route.fulfill({ json: { data: { district: [home.district], layout: [home.layout] } } }));
+  await page.route("**/api/agent/search", route => {
+    expect(route.request().postDataJSON()).toMatchObject({ message: "给我这一套的信息", session_id: "session" });
+    context = { ...context, status: "listing_info", reply: "这套房源是开发区 · 1室1厅。", listing_info: home };
+    return route.fulfill({ json: { data: context } });
+  });
+  await page.goto("/#searchAgent");
+  await page.getByRole("textbox", { name: "找房需求" }).fill("给我这一套的信息");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  const listing = page.getByRole("link", { name: "开发区 · 1室1厅" });
+  await expect(listing).toHaveAttribute("href", "#detail/81");
+  await page.reload();
+  await expect(listing).toBeVisible();
+});
+
 test.use({ viewport: { width: 390, height: 844 } });
 
 test("找房条件草稿在底部确认，刷新后可继续补条件", async ({ page }) => {

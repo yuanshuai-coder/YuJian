@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from redis.exceptions import WatchError
 
-from backend.agents import history, workflow
+from backend.agents import history, inventory, workflow
 from backend.agents.search import assistant_reply, graph, results_for
 from backend.core.responses import ok, require
 from backend.core.security import limited, role
@@ -26,6 +26,11 @@ def search_context(user):
     if not saved or not saved.get("session_id"):
         return ok(saved)
     if saved.get("workflow"):
+        if saved.get("listing_info_id"):
+            listing = repository.public_matches([saved["listing_info_id"]])[0]
+            if listing:
+                return ok(saved | {"listing_info": listing[1]})
+            return ok(saved | {"reply": "这套房源已不在架，你可以让我重新查询。"})
         if saved["status"] == "comparison":
             homes = [item[1] for item in repository.public_matches(saved["ranked_ids"]) if item]
             return ok(saved | {"comparison": homes})
@@ -91,7 +96,9 @@ def search(body, user):
     if body.action:
         initial |= {"draft": previous.get("draft"), "resume_search": previous.get("resume_search", False),
                     "draft_focus": previous.get("draft_focus", []),
-                    "ranked_ids": previous.get("ranked_ids", [])}
+                    "ranked_ids": previous.get("ranked_ids", []), "inventory_reference": previous.get("inventory_reference"),
+                    "legacy_count_scope": (inventory.prior_count(previous.get("history", []))
+                                           if "inventory_reference" not in previous else None)}
         if initial["question"] and not initial["question"].get("id"):
             field = initial["question"].get("field")
             initial["question"] = (workflow.clarification_question(field, initial["filters"])
@@ -110,6 +117,8 @@ def search(body, user):
         saved |= {"workflow": True, "draft": state.get("draft"), "resume_search": state.get("resume_search", False),
                   "draft_focus": state.get("draft_focus", []) if state.get("draft") else [],
                   "ranked_ids": state.get("ranked_ids", []), "listing_action": result.get("listing_action"),
+                  "inventory_reference": state.get("inventory_reference"),
+                  "listing_info_id": (result.get("listing_info") or {}).get("listing_id"),
                   "history": search_history(previous, body, result)}
     try:
         with cache.pipeline() as pipe:

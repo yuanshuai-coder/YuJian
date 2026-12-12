@@ -48,6 +48,7 @@ function historyTurns(history = []) {
         case "text": return bubble(block.text);
         case "recommendations": return `<div class="agent-result-extra">${recommendationCards(block.items, true)}</div>`;
         case "comparison": return `<div class="agent-result-extra">${comparison(block.items)}</div>`;
+        case "listing_info": return `<div class="agent-result-extra">${card(block.item, [], false)}</div>`;
         case "listing_link": return `<div class="agent-result-extra"><a href="#detail/${Number(block.listing_id)}">${e(block.label)}</a></div>`;
         default: return "";
       }
@@ -89,6 +90,7 @@ function results(data) {
       <button type="button" data-action="${e(action)}" data-id="${Number(id)}">${e(label)}</button></div>`;
   }
   if (data.comparison?.length) return `${reply}<div class="agent-result-extra">${comparison(data.comparison)}</div>`;
+  if (data.listing_info) return `${reply}<div class="agent-result-extra">${card(data.listing_info, [], false)}</div>`;
   if (data.question || !data.candidates) return `${reply}<div class="agent-result-extra">${notices}</div>`;
   if (data.status === "no_match") return `${reply}<div class="agent-result-extra">${notices}<h2 class="agent-result-label">暂无符合条件的房源</h2></div>`;
   const { items, total, page, page_size: pageSize } = data.candidates;
@@ -216,7 +218,7 @@ export function mountSearchAgent(root) {
 
   function update(data, returnToComposer = false) {
     root.dataset.session = data?.session_id || "";
-    if (data?.status !== "options") {
+    if (!["options", "count"].includes(data?.status)) {
       initial = Object.fromEntries(fields.map(field => {
         const input = form.elements[field];
         const value = renderedValue(field, (data?.draft || data?.filters)?.[field]);
