@@ -25,7 +25,7 @@ test("租客从房源发起聊天，房东回复后自动出现在租客对话",
         listing: {...listing, cover}};
       let data = {items: [], total: 0};
       if (path === "/api/auth/session") data = {role};
-      if (path === "/api/listings/7") data = listing;
+      if (path === "/api/listings/7") data = {...listing, status: "listed"};
       if (path === "/api/listings/7/conversation") data = {...info, started: Boolean(rows.length)};
       if (path === "/api/me/conversations" && rows.length) {
         data = {items: [{...info, ...rows.at(-1), unread: rows.at(-1).role === role ? 0 : 1}], total: 1};
